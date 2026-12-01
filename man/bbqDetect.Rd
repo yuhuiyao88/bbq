@@ -6,20 +6,19 @@
 \usage{
 bbqDetect(
   fit,
-  spacing,
+  l,
   w,
   y = fit$y,
   FAP0 = 0.05,
-  signal_position = c("score", "first", "last", "middle", "max_deviation", "pinball"),
-  l = NULL
+  signal_position = c("score", "first", "last", "middle", "max_deviation", "pinball")
 )
 }
 \arguments{
 \item{fit}{A fit from \code{\link{bbqFit}}.}
 
-\item{spacing}{Spacing between candidate change-points: a new shift column
-(block) starts every \code{spacing} observations after the warm-up, so
-\code{spacing = 1} places a candidate at every time point.}
+\item{l}{Spacing between candidate change-points: a new shift column (block)
+starts every \code{l} observations after the warm-up, so \code{l = 1}
+places a candidate at every time point.}
 
 \item{w}{Warm-up period.}
 
@@ -32,8 +31,6 @@ bbqDetect(
 \code{"middle"}, \code{"max_deviation"} or \code{"pinball"}; see
 \code{\link{detectChangepoints_gamma}}. It does not change which blocks or
 cells are flagged.}
-
-\item{l}{Deprecated alias for \code{spacing}.}
 }
 \value{
 The \code{detectChangepoints_gamma} result. The OOC blocks are

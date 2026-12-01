@@ -65,7 +65,7 @@
 }
 
 # Spacing recorded in a detection object (0 when it cannot be inferred).
-.bbq_spacing_of <- function(detection) {
+.bbq_spacing <- function(detection) {
   os <- detection$detected_blocks$obs_start
   if (length(os) >= 2L) as.integer(stats::median(diff(os))) else 0L
 }
@@ -250,7 +250,7 @@ plotQuantileProcess <- function(fit, time = NULL, center = 0, scale = 1,
       # proposed location. All three legend keys are shown even when a source is
       # empty, so figures of different series read the same.
       tol <- if (!is.null(match_tol)) as.numeric(match_tol)
-             else if (!is.null(detection)) .bbq_spacing_of(detection) else 0
+             else if (!is.null(detection)) .bbq_spacing(detection) else 0
       p_hit <- vapply(lp, function(b) any(abs(cp - b) <= tol), logical(1))
       c_hit <- vapply(cp, function(b) any(abs(lp - b) <= tol), logical(1))
       lv <- c(proposed_label, comparator_label, "Both")

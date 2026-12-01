@@ -4,31 +4,28 @@
 \alias{bbqDesign}
 \title{Design shift matrix for BBQ}
 \usage{
-bbqDesign(n, spacing, w, pattern = c("sustained", "isolated"), l = NULL)
+bbqDesign(n, l, w, pattern = c("sustained", "isolated"))
 }
 \arguments{
 \item{n}{Number of observations \eqn{T}.}
 
-\item{spacing}{Spacing between candidate change-points: a new shift column
-(block) starts every \code{spacing} observations after the warm-up, so
-\code{spacing = 1} places a candidate at every time point.}
+\item{l}{Spacing between candidate change-points: a new shift column (block)
+starts every \code{l} observations after the warm-up, so \code{l = 1}
+places a candidate at every time point.}
 
 \item{w}{Warm-up (reference) period.}
 
 \item{pattern}{\code{"sustained"} (default) or \code{"isolated"}.}
-
-\item{l}{Deprecated alias for \code{spacing}.}
 }
 \value{
 The \code{n x r} design matrix \code{H}.
 }
 \description{
 The block design of manuscript Section 2.1: \eqn{r = \lceil (T - w)/l \rceil}
-columns after a warm-up of \code{w} observations, where \eqn{l} is the
-\code{spacing} between candidate change-points. Calls
+columns after a warm-up of \code{w} observations. Calls
 \code{\link{getSustainedShift}} or \code{\link{getIsolatedShift}}.
 }
 \examples{
-H <- bbqDesign(365, spacing = 30, w = 30)
+H <- bbqDesign(365, l = 30, w = 30)
 dim(H)
 }

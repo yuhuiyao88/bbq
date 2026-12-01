@@ -6,7 +6,7 @@
 \usage{
 bbqTune(
   y,
-  spacing,
+  l,
   w,
   prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso", "het_group_lasso",
     "adaptive_lasso"),
@@ -15,16 +15,15 @@ bbqTune(
   shrinkage = NULL,
   lambda_nc = 50,
   seed = 1,
-  verbose = FALSE,
-  l = NULL
+  verbose = FALSE
 )
 }
 \arguments{
 \item{y}{Numeric series.}
 
-\item{spacing}{Spacing between candidate change-points: a new shift column
-(block) starts every \code{spacing} observations after the warm-up, so
-\code{spacing = 1} places a candidate at every time point.}
+\item{l}{Spacing between candidate change-points: a new shift column (block)
+starts every \code{l} observations after the warm-up, so \code{l = 1}
+places a candidate at every time point.}
 
 \item{w}{Warm-up period.}
 
@@ -44,13 +43,11 @@ Section 4 grid for \code{prior} when \code{NULL}.}
 \item{seed}{Random seed.}
 
 \item{verbose}{Print progress.}
-
-\item{l}{Deprecated alias for \code{spacing}.}
 }
 \value{
 The \code{cv_copss_grid} data frame sorted by validation loss (row 1
   is the selected configuration), with a \code{lambda_iq} column added and
-  attributes \code{prior}, \code{shrinkage_arg}, \code{pattern}, \code{spacing}, \code{w}.
+  attributes \code{prior}, \code{shrinkage_arg}, \code{pattern}, \code{l}, \code{w}.
 }
 \description{
 Order-preserved two-fold (odd/even) cross-validation of manuscript Section 2.5,

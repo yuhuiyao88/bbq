@@ -143,7 +143,7 @@ score_loss <- function(y_val, qhat, taus, Z_val) {
 #' n <- 200
 #' y <- rnorm(n)
 #' taus <- c(0.25, 0.5, 0.75)
-#' H <- getSustainedShift(n, spacing = 20, w = 30)
+#' H <- getSustainedShift(n, l = 20, w = 30)
 #' grid <- data.frame(lambda_nc = c(2, 5, 10))
 #' cv_result <- cv_copss_grid(y = y, taus = taus, H = H, w = 30, grid = grid)
 #' }

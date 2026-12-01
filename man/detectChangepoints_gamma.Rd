@@ -7,7 +7,7 @@
 detectChangepoints_gamma(
   fit_result,
   taus,
-  l,
+  spacing,
   w,
   signal_position = c("score", "first", "last", "middle", "max_deviation", "pinball"),
   y = NULL,
@@ -17,7 +17,8 @@ detectChangepoints_gamma(
   basis = c("quantile", "qss", "lmom"),
   statistic = c("ui", "hotelling_t2"),
   adjust = c("raw", "calib", "holm", "bonf", "bh"),
-  seed = NULL
+  seed = NULL,
+  l = NULL
 )
 }
 \arguments{
@@ -25,7 +26,9 @@ detectChangepoints_gamma(
 
 \item{taus}{Quantile levels}
 
-\item{l}{Block length (for converting H-column to observation)}
+\item{spacing}{Spacing between candidate change-points, as used to build
+the design (for converting H-column to observation); \code{spacing = 1}
+places a candidate at every time point.}
 
 \item{w}{Warm-up period}
 
@@ -117,6 +120,8 @@ constants of Eq. (25)). The full family is always computed and returned in
 carry no decision arguments of their own.}
 
 \item{seed}{Random seed (only used when generating new Laplace samples).}
+
+\item{l}{Deprecated alias for \code{spacing}.}
 }
 \value{
 A list. \code{tests[[basis]]} (\code{"quantile"} / \code{"qss"}) carries

@@ -6,7 +6,7 @@
 \usage{
 bbq(
   y,
-  l,
+  spacing,
   w,
   prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso", "het_group_lasso",
     "adaptive_lasso"),
@@ -18,13 +18,16 @@ bbq(
   n_draws = 20000,
   seed = 1,
   verbose = FALSE,
-  signal_position = c("score", "first", "last", "middle", "max_deviation", "pinball")
+  signal_position = c("score", "first", "last", "middle", "max_deviation", "pinball"),
+  l = NULL
 )
 }
 \arguments{
 \item{y}{Numeric series.}
 
-\item{l}{Block length.}
+\item{spacing}{Spacing between candidate change-points: a new shift column
+(block) starts every \code{spacing} observations after the warm-up, so
+\code{spacing = 1} places a candidate at every time point.}
 
 \item{w}{Warm-up period.}
 
@@ -57,10 +60,12 @@ probability above its nominal level.}
 \code{"middle"}, \code{"max_deviation"} or \code{"pinball"}; see
 \code{\link{detectChangepoints_gamma}}. It does not change which blocks or
 cells are flagged.}
+
+\item{l}{Deprecated alias for \code{spacing}.}
 }
 \value{
 A list with \code{cv} (the tuning table), \code{fit}, \code{detection},
-  and \code{settings} (prior, pattern, l, w, selected \code{lambda_iq} and
+  and \code{settings} (prior, pattern, spacing, w, selected \code{lambda_iq} and
   shrinkage, \code{lambda_nc}, \code{FAP0}).
 }
 \description{
@@ -74,9 +79,9 @@ configuration, and \code{\link{bbqDetect}}.
 set.seed(1)
 e <- rnorm(180); e[151:180] <- e[151:180] + 1
 y <- as.numeric(stats::filter(e, 0.5, method = "recursive"))
-fit <- bbqFit(y, l = 30, w = 30, prior = "spike_slab_lasso",
+fit <- bbqFit(y, spacing = 30, w = 30, prior = "spike_slab_lasso",
               lambda_iq = 10, shrinkage = 0.1)
-det <- bbqDetect(fit, l = 30, w = 30)
+det <- bbqDetect(fit, spacing = 30, w = 30)
 det$tests$qss$ui$raw
 }
 }

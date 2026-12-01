@@ -25,21 +25,26 @@
 #' Design shift matrix for BBQ
 #'
 #' The block design of manuscript Section 2.1: \eqn{r = \lceil (T - w)/l \rceil}
-#' columns after a warm-up of \code{w} observations. Calls
+#' columns after a warm-up of \code{w} observations, where \eqn{l} is the
+#' \code{spacing} between candidate change-points. Calls
 #' \code{\link{getSustainedShift}} or \code{\link{getIsolatedShift}}.
 #'
 #' @param n Number of observations \eqn{T}.
-#' @param l Block length.
+#' @param spacing Spacing between candidate change-points: a new shift column
+#'   (block) starts every \code{spacing} observations after the warm-up, so
+#'   \code{spacing = 1} places a candidate at every time point.
+#' @param l Deprecated alias for \code{spacing}.
 #' @param w Warm-up (reference) period.
 #' @param pattern \code{"sustained"} (default) or \code{"isolated"}.
 #' @return The \code{n x r} design matrix \code{H}.
 #' @examples
-#' H <- bbqDesign(365, l = 30, w = 30)
+#' H <- bbqDesign(365, spacing = 30, w = 30)
 #' dim(H)
 #' @export
-bbqDesign <- function(n, l, w, pattern = c("sustained", "isolated")) {
+bbqDesign <- function(n, spacing, w, pattern = c("sustained", "isolated"), l = NULL) {
+  spacing <- .bbq_spacing(if (missing(spacing)) NULL else spacing, l)
   pattern <- match.arg(pattern)
-  if (pattern == "sustained") getSustainedShift(n, l, w) else getIsolatedShift(n, l, w)
+  if (pattern == "sustained") getSustainedShift(n, spacing, w) else getIsolatedShift(n, spacing, w)
 }
 
 #' Cross-validation for BBQ hyperparameters
@@ -54,7 +59,10 @@ bbqDesign <- function(n, l, w, pattern = c("sustained", "isolated")) {
 #' \code{loss = "score"} at \eqn{\tau = (0.25, 0.50, 0.75)}.
 #'
 #' @param y Numeric series.
-#' @param l Block length.
+#' @param spacing Spacing between candidate change-points: a new shift column
+#'   (block) starts every \code{spacing} observations after the warm-up, so
+#'   \code{spacing = 1} places a candidate at every time point.
+#' @param l Deprecated alias for \code{spacing}.
 #' @param w Warm-up period.
 #' @param prior Prior on the shift coefficients (Section 2.3, Appendix B).
 #' @param pattern \code{"sustained"} or \code{"isolated"} (see \code{\link{bbqDesign}}).
@@ -68,18 +76,19 @@ bbqDesign <- function(n, l, w, pattern = c("sustained", "isolated")) {
 #' @param verbose Print progress.
 #' @return The \code{cv_copss_grid} data frame sorted by validation loss (row 1
 #'   is the selected configuration), with a \code{lambda_iq} column added and
-#'   attributes \code{prior}, \code{shrinkage_arg}, \code{pattern}, \code{l}, \code{w}.
+#'   attributes \code{prior}, \code{shrinkage_arg}, \code{pattern}, \code{spacing}, \code{w}.
 #' @export
-bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso",
+bbqTune <- function(y, spacing, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso",
                              "het_group_lasso", "adaptive_lasso"),
                     pattern = c("sustained", "isolated"),
                     lambda_iq = c(0, 1, 10, 100, 1000), shrinkage = NULL,
-                    lambda_nc = 50, seed = 1, verbose = FALSE) {
+                    lambda_nc = 50, seed = 1, verbose = FALSE, l = NULL) {
+  spacing <- .bbq_spacing(if (missing(spacing)) NULL else spacing, l)
   prior <- match.arg(prior)
   pattern <- match.arg(pattern)
   hp <- .bbq_shrinkage_arg(prior)
   if (is.null(shrinkage)) shrinkage <- .bbq_shrinkage_grid(prior)
-  H <- bbqDesign(length(y), l, w, pattern)
+  H <- bbqDesign(length(y), spacing, w, pattern)
   grid <- expand.grid(lambda_nc = lambda_nc, shrinkage = shrinkage,
                       lambda_iq2 = lambda_iq^2)
   names(grid)[names(grid) == "shrinkage"] <- hp
@@ -92,7 +101,7 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
   attr(cv, "prior") <- prior
   attr(cv, "shrinkage_arg") <- hp
   attr(cv, "pattern") <- pattern
-  attr(cv, "l") <- l
+  attr(cv, "spacing") <- spacing
   attr(cv, "w") <- w
   cv
 }
@@ -117,14 +126,15 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
 #'   probability above its nominal level.
 #' @return The \code{getModel} fit, with the design matrix in \code{$H}.
 #' @export
-bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso",
+bbqFit <- function(y, spacing, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso",
                              "het_group_lasso", "adaptive_lasso"),
                    pattern = c("sustained", "isolated"),
                    lambda_iq, shrinkage, lambda_nc = 50,
-                   n_draws = 20000, seed = 1) {
+                   n_draws = 20000, seed = 1, l = NULL) {
+  spacing <- .bbq_spacing(if (missing(spacing)) NULL else spacing, l)
   prior <- match.arg(prior)
   pattern <- match.arg(pattern)
-  H <- bbqDesign(length(y), l, w, pattern)
+  H <- bbqDesign(length(y), spacing, w, pattern)
   args <- list(y = y, taus = .bbq_tau_levels, H = H, w = w, prior_gamma = prior,
                lambda_nc = lambda_nc, lambda_iq2 = lambda_iq^2, adaptive_iq = FALSE,
                fit_method = "map", map_hessian = TRUE, map_init = "pilot",
@@ -145,7 +155,10 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
 #' \code{adjust = "raw"}.
 #'
 #' @param fit A fit from \code{\link{bbqFit}}.
-#' @param l Block length.
+#' @param spacing Spacing between candidate change-points: a new shift column
+#'   (block) starts every \code{spacing} observations after the warm-up, so
+#'   \code{spacing = 1} places a candidate at every time point.
+#' @param l Deprecated alias for \code{spacing}.
 #' @param w Warm-up period.
 #' @param y The series (defaults to \code{fit$y}).
 #' @param FAP0 Nominal false alarm probability.
@@ -159,11 +172,12 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
 #'   signals \code{$tests[[basis]]$ui$cells$raw}, and the localized change
 #'   points \code{$detected_blocks$signal_obs}.
 #' @export
-bbqDetect <- function(fit, l, w, y = fit$y, FAP0 = 0.05,
+bbqDetect <- function(fit, spacing, w, y = fit$y, FAP0 = 0.05,
                       signal_position = c("score", "first", "last", "middle",
-                                          "max_deviation", "pinball")) {
+                                          "max_deviation", "pinball"), l = NULL) {
+  spacing <- .bbq_spacing(if (missing(spacing)) NULL else spacing, l)
   signal_position <- match.arg(signal_position)
-  detectChangepoints_gamma(fit, .bbq_tau_levels, l = l, w = w, y = y,
+  detectChangepoints_gamma(fit, .bbq_tau_levels, spacing = spacing, w = w, y = y,
                            signal_position = signal_position, alpha = FAP0,
                            basis = c("quantile", "qss"), statistic = "ui",
                            adjust = "raw")
@@ -179,7 +193,7 @@ bbqDetect <- function(fit, l, w, y = fit$y, FAP0 = 0.05,
 #' @inheritParams bbqFit
 #' @inheritParams bbqDetect
 #' @return A list with \code{cv} (the tuning table), \code{fit}, \code{detection},
-#'   and \code{settings} (prior, pattern, l, w, selected \code{lambda_iq} and
+#'   and \code{settings} (prior, pattern, spacing, w, selected \code{lambda_iq} and
 #'   shrinkage, \code{lambda_nc}, \code{FAP0}).
 #' @examples
 #' \donttest{
@@ -187,31 +201,32 @@ bbqDetect <- function(fit, l, w, y = fit$y, FAP0 = 0.05,
 #' set.seed(1)
 #' e <- rnorm(180); e[151:180] <- e[151:180] + 1
 #' y <- as.numeric(stats::filter(e, 0.5, method = "recursive"))
-#' fit <- bbqFit(y, l = 30, w = 30, prior = "spike_slab_lasso",
+#' fit <- bbqFit(y, spacing = 30, w = 30, prior = "spike_slab_lasso",
 #'               lambda_iq = 10, shrinkage = 0.1)
-#' det <- bbqDetect(fit, l = 30, w = 30)
+#' det <- bbqDetect(fit, spacing = 30, w = 30)
 #' det$tests$qss$ui$raw
 #' }
 #' @export
-bbq <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso",
+bbq <- function(y, spacing, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso",
                              "het_group_lasso", "adaptive_lasso"),
                 pattern = c("sustained", "isolated"),
                 lambda_iq = c(0, 1, 10, 100, 1000), shrinkage = NULL,
                 lambda_nc = 50, FAP0 = 0.05, n_draws = 20000, seed = 1,
                 verbose = FALSE,
                 signal_position = c("score", "first", "last", "middle",
-                                    "max_deviation", "pinball")) {
+                                    "max_deviation", "pinball"), l = NULL) {
+  spacing <- .bbq_spacing(if (missing(spacing)) NULL else spacing, l)
   prior <- match.arg(prior)
   pattern <- match.arg(pattern)
   signal_position <- match.arg(signal_position)
-  cv <- bbqTune(y, l, w, prior, pattern, lambda_iq, shrinkage, lambda_nc, seed, verbose)
+  cv <- bbqTune(y, spacing, w, prior, pattern, lambda_iq, shrinkage, lambda_nc, seed, verbose)
   hp <- attr(cv, "shrinkage_arg")
   best <- cv[1, ]
-  fit <- bbqFit(y, l, w, prior, pattern, lambda_iq = best$lambda_iq,
+  fit <- bbqFit(y, spacing, w, prior, pattern, lambda_iq = best$lambda_iq,
                 shrinkage = best[[hp]], lambda_nc = lambda_nc,
                 n_draws = n_draws, seed = seed)
-  list(cv = cv, fit = fit, detection = bbqDetect(fit, l, w, y, FAP0, signal_position),
-       settings = list(prior = prior, pattern = pattern, l = l, w = w,
+  list(cv = cv, fit = fit, detection = bbqDetect(fit, spacing, w, y, FAP0, signal_position),
+       settings = list(prior = prior, pattern = pattern, spacing = spacing, w = w,
                        lambda_iq = best$lambda_iq, shrinkage = best[[hp]],
                        shrinkage_arg = hp, lambda_nc = lambda_nc, FAP0 = FAP0,
                        signal_position = signal_position))

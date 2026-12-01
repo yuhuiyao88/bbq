@@ -10,12 +10,17 @@ ok("sustained design is getSustainedShift",
    identical(bbqDesign(365, 30, 30), getSustainedShift(365, 30, 30)))
 ok("isolated design is getIsolatedShift",
    identical(bbqDesign(365, 30, 30, "isolated"), getIsolatedShift(365, 30, 30)))
-ok("r = ceiling((T - w) / l)", ncol(bbqDesign(1826, 30, 90)) == 58L)
+ok("r = ceiling((T - w) / spacing)", ncol(bbqDesign(1826, 30, 90)) == 58L)
+ok("spacing = 1 places a candidate at every time point",
+   ncol(bbqDesign(100, spacing = 1, w = 10)) == 90L)
+ok("deprecated `l` still works, with a warning",
+   identical(suppressWarnings(bbqDesign(365, l = 30, w = 30)), bbqDesign(365, spacing = 30, w = 30)) &&
+     inherits(tryCatch(bbqDesign(365, l = 30, w = 30), warning = identity), "warning"))
 
 # Synthetic posterior draws with a location shift in block 3 and a scale shift in block 6.
 set.seed(7)
-taus <- c(0.25, 0.5, 0.75); n <- 365; l <- 30; w <- 30
-H <- bbqDesign(n, l, w); r <- ncol(H); draws <- 1000L
+taus <- c(0.25, 0.5, 0.75); n <- 365; spacing <- 30; w <- 30
+H <- bbqDesign(n, spacing, w); r <- ncol(H); draws <- 1000L
 gamma <- array(rnorm(draws * 3 * r, sd = 0.1), c(draws, 3, r))
 gamma[, , 3] <- gamma[, , 3] + 1
 gamma[, 1, 6] <- gamma[, 1, 6] - 0.8; gamma[, 3, 6] <- gamma[, 3, 6] + 0.8
@@ -24,8 +29,8 @@ fit <- list(fit_method = "map", taus = taus, y = rnorm(n), H = H, X = NULL,
             map = list(par = list(beta = beta, gamma = apply(gamma, c(2, 3), mean))),
             laplace_samples = list(gamma = gamma))
 
-det <- bbqDetect(fit, l, w)
-ref <- detectChangepoints_gamma(fit, taus, l = l, w = w, y = fit$y,
+det <- bbqDetect(fit, spacing, w)
+ref <- detectChangepoints_gamma(fit, taus, spacing = spacing, w = w, y = fit$y,
                                 signal_position = "score", alpha = 0.05,
                                 basis = c("quantile", "qss"), statistic = "ui",
                                 adjust = "raw")

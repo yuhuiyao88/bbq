@@ -67,7 +67,7 @@ the proposed method.}
 
 \item{match_tol}{A proposed and a comparator change-point within this many
 observations of each other are drawn once, at the proposed location, as
-"Both". Default \code{NULL}: the block length recorded in \code{detection},
+"Both". Default \code{NULL}: the spacing recorded in \code{detection},
 since BBQ resolves a change only to its block.}
 
 \item{legend_position}{Anchor of the inset legend (npc coordinates of its

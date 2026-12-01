@@ -64,8 +64,8 @@
   else th + ggplot2::theme(legend.position = position)
 }
 
-# Block length recorded in a detection object (0 when it cannot be inferred).
-.bbq_block_length <- function(detection) {
+# Spacing recorded in a detection object (0 when it cannot be inferred).
+.bbq_spacing_of <- function(detection) {
   os <- detection$detected_blocks$obs_start
   if (length(os) >= 2L) as.integer(stats::median(diff(os))) else 0L
 }
@@ -168,7 +168,7 @@
 #'   the proposed method.
 #' @param match_tol A proposed and a comparator change-point within this many
 #'   observations of each other are drawn once, at the proposed location, as
-#'   "Both". Default \code{NULL}: the block length recorded in \code{detection},
+#'   "Both". Default \code{NULL}: the spacing recorded in \code{detection},
 #'   since BBQ resolves a change only to its block.
 #' @param legend_position Anchor of the inset legend (npc coordinates of its
 #'   top-right corner); used only when \code{comparator} is supplied.
@@ -250,7 +250,7 @@ plotQuantileProcess <- function(fit, time = NULL, center = 0, scale = 1,
       # proposed location. All three legend keys are shown even when a source is
       # empty, so figures of different series read the same.
       tol <- if (!is.null(match_tol)) as.numeric(match_tol)
-             else if (!is.null(detection)) .bbq_block_length(detection) else 0
+             else if (!is.null(detection)) .bbq_spacing_of(detection) else 0
       p_hit <- vapply(lp, function(b) any(abs(cp - b) <= tol), logical(1))
       c_hit <- vapply(cp, function(b) any(abs(lp - b) <= tol), logical(1))
       lv <- c(proposed_label, comparator_label, "Both")

@@ -6,7 +6,7 @@
 \usage{
 bbqFit(
   y,
-  l,
+  spacing,
   w,
   prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso", "het_group_lasso",
     "adaptive_lasso"),
@@ -15,13 +15,16 @@ bbqFit(
   shrinkage,
   lambda_nc = 50,
   n_draws = 20000,
-  seed = 1
+  seed = 1,
+  l = NULL
 )
 }
 \arguments{
 \item{y}{Numeric series.}
 
-\item{l}{Block length.}
+\item{spacing}{Spacing between candidate change-points: a new shift column
+(block) starts every \code{spacing} observations after the warm-up, so
+\code{spacing = 1} places a candidate at every time point.}
 
 \item{w}{Warm-up period.}
 
@@ -42,6 +45,8 @@ covariance estimated from these draws, and fewer draws inflate the false alarm
 probability above its nominal level.}
 
 \item{seed}{Random seed.}
+
+\item{l}{Deprecated alias for \code{spacing}.}
 }
 \value{
 The \code{getModel} fit, with the design matrix in \code{$H}.

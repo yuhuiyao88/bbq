@@ -598,7 +598,9 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'
 #' @param fit_result Full result from getModel()
 #' @param taus Quantile levels
-#' @param l Block length (for converting H-column to observation)
+#' @param spacing Spacing between candidate change-points, as used to build
+#'   the design (for converting H-column to observation); \code{spacing = 1}
+#'   places a candidate at every time point.
 #' @param w Warm-up period
 #' @param signal_position Method to determine signal position within a significant block:
 #'   - "first": First observation in the block (the block onset)
@@ -680,6 +682,7 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'   \code{tests}; \code{adjust} selects which member the plots render — plots
 #'   carry no decision arguments of their own.
 #' @param seed Random seed (only used when generating new Laplace samples).
+#' @param l Deprecated alias for \code{spacing}.
 #' @return A list. \code{tests[[basis]]} (\code{"quantile"} / \code{"qss"}) carries
 #'   \code{$z} (studentized cells), \code{$z_white} (whitened), \code{$cellstat}
 #'   (whitened \eqn{\tilde z^2}), and \code{$ui} / \code{$hotelling_t2} — each with
@@ -692,14 +695,15 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'   \code{significant_qss_*}, \code{significant_qss_t2_*}). Flat aliases and
 #'   \code{basis}/\code{statistic} are also returned.
 #' @export
-detectChangepoints_gamma <- function(fit_result, taus, l, w,
+detectChangepoints_gamma <- function(fit_result, taus, spacing, w,
                                      signal_position = c("score", "first", "last", "middle", "max_deviation", "pinball"),
                                      y = NULL, eta = NULL,
                                      laplace_n_samples = 1000, alpha = 0.05,
                                      basis = c("quantile", "qss", "lmom"),
                                      statistic = c("ui", "hotelling_t2"),
                                      adjust = c("raw", "calib", "holm", "bonf", "bh"),
-                                     seed = NULL) {
+                                     seed = NULL, l = NULL) {
+  spacing <- .bbq_spacing(if (missing(spacing)) NULL else spacing, l)
 
   # Validate arguments. `adjust` is the across-block decision rule of record:
   # it is stored in the output and every plot renders exactly this rule (plots
@@ -949,16 +953,16 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
   # time block using modular arithmetic so observation indices stay within [1, n].
   n_data <- if (!is.null(y)) length(y) else NULL
   # blocks per design type, matching the design-matrix column count
-  # (ceil((n-w)/l), as in getSustainedShift/Isolated/GradualDrift). Using floor
+  # (ceil((n-w)/spacing), as in getSustainedShift/Isolated/GradualDrift). Using floor
   # here previously wrapped the final block (h_col = r) back onto block 1 when
-  # (n-w) was not a multiple of l, mislocating that block's signal observation.
-  r_per_type <- if (!is.null(n_data)) as.integer((n_data - w) / l) + as.numeric((((n_data - w) %% l) > 0)) else r
+  # (n-w) was not a multiple of spacing, mislocating that block's signal observation.
+  r_per_type <- if (!is.null(n_data)) as.integer((n_data - w) / spacing) + as.numeric((((n_data - w) %% spacing) > 0)) else r
 
   h_to_obs <- function(h_col) {
     # Map H column to actual time block (handles combined design)
     actual_block <- ((h_col - 1) %% r_per_type) + 1
-    obs_start <- w + (actual_block - 1) * l + 1
-    obs_end_raw <- w + actual_block * l
+    obs_start <- w + (actual_block - 1) * spacing + 1
+    obs_end_raw <- w + actual_block * spacing
     obs_end <- if (!is.null(n_data)) min(obs_end_raw, n_data) else obs_end_raw
     c(obs_start, obs_end)
   }

@@ -34,11 +34,15 @@ The package compiles its Stan model on first use in each R session (a few minute
 | Steps 1-6 end to end | `bbq()` |
 | Figures 6-8 | `plotQuantileProcess()`, `plotQSSProcess()`, `plotGammaHeatmap()` |
 
+`spacing` is the gap between candidate change-points (`spacing = 1` places a
+candidate at every time point) and `w` is the warm-up period. The former name
+`l` is still accepted, with a deprecation warning.
+
 ```r
 library(bbq)   # the Stan model compiles on the first fit of each session
 
 # Synthetic AR(1) series generated as in the reference setting P05 of
-# Section 4.1: phi = 0.5, T = 365, l = 30, w = 30, stationary start, scaled to
+# Section 4.1: phi = 0.5, T = 365, spacing = 30, w = 30, stationary start, scaled to
 # unit marginal variance, and a location shift of 1.0002 in the innovations
 # (total-variation distance 0.383) from observation 292 = 0.8 T onward.
 set.seed(2026)
@@ -50,7 +54,7 @@ y <- y / ar_sd
 
 # End to end (Steps 1-6): cross-validation over the Section 4 grid, refit of
 # the selected configuration on all T observations, and detection.
-out <- bbq(y, l = 30, w = 30, prior = "spike_slab_lasso")
+out <- bbq(y, spacing = 30, w = 30, prior = "spike_slab_lasso")
 out$settings[c("lambda_iq", "shrinkage")]   # selected by Eq. (18): lambda_iq = 1000, spike sd = 0.1
 det <- out$detection
 det$tests$qss$ui$raw                        # OOC blocks on the QSS basis (Eq. 21): 9 10
@@ -68,10 +72,10 @@ The same steps one at a time; `bbqTune` sorts the grid by validation loss, so
 row 1 is the selected configuration, and the results are identical to `bbq()`:
 
 ```r
-cv  <- bbqTune(y, l = 30, w = 30, prior = "spike_slab_lasso")
-fit <- bbqFit(y, l = 30, w = 30, prior = "spike_slab_lasso",
+cv  <- bbqTune(y, spacing = 30, w = 30, prior = "spike_slab_lasso")
+fit <- bbqFit(y, spacing = 30, w = 30, prior = "spike_slab_lasso",
               lambda_iq = cv$lambda_iq[1], shrinkage = cv[[attr(cv, "shrinkage_arg")]][1])
-det <- bbqDetect(fit, l = 30, w = 30)
+det <- bbqDetect(fit, spacing = 30, w = 30)
 ```
 
 Blocks 9 and 10 cover observations 271-300 and 301-330, so the shift at

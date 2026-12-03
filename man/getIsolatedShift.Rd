@@ -9,7 +9,8 @@ getIsolatedShift(n, l, w = 0)
 \arguments{
 \item{n}{Integer \eqn{\ge 1}. Number of rows (time points or observations).}
 
-\item{l}{Integer \eqn{\ge 1}. Block length for each column. The last block
+\item{l}{Integer \eqn{\ge 1}. Spacing between candidate change-points, which is
+also the run length of each column. The last block
 may be shorter if it would exceed \code{n}.}
 
 \item{w}{Integer \eqn{\ge 0}. Warm-up (initial zeros). No columns start before
@@ -33,7 +34,7 @@ For column \code{i}, rows \code{start_i:end_i} are set to 1, where
 \code{end_i = min(start_i + l - 1, n)}.
 }
 \examples{
-# 20 points, blocks of length 5:
+# 20 points, spacing 5:
 H <- getIsolatedShift(n = 20, l = 5)
 dim(H)     # 20 x 4
 colSums(H) # each column has about 5 ones

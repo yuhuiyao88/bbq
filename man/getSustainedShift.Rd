@@ -9,8 +9,9 @@ getSustainedShift(n, l, w = 0)
 \arguments{
 \item{n}{Integer \eqn{\ge 1}. Number of rows (time points or observations).}
 
-\item{l}{Integer \eqn{\ge 1}. Nominal block length. Columns are created every
-\code{l} positions after the warm-up; the last block may be shorter to reach \code{n}.}
+\item{l}{Integer \eqn{\ge 1}. Spacing between candidate change-points. Columns
+are created every \code{l} positions after the warm-up (\code{l = 1} places a
+candidate at every time point); the last block may be shorter to reach \code{n}.}
 
 \item{w}{Integer \eqn{\ge 0}. Warm-up (initial zeros). No columns start before
 row \code{w + 1}. Defaults to \code{0}.}
@@ -32,7 +33,7 @@ For column \code{i}, rows \code{start_i:n} are set to 1, where
 \code{start_1 = w + 1}, \code{start_{i+1} = start_i + l}.
 }
 \examples{
-# 20 points, blocks of length 5, no warm-up:
+# 20 points, spacing 5, no warm-up:
 S <- getSustainedShift(n = 20, l = 5)
 dim(S)     # 20 x 4
 S[1:8, ]   # first rows show the staggered "on" times

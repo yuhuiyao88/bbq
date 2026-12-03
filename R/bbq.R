@@ -29,7 +29,9 @@
 #' \code{\link{getSustainedShift}} or \code{\link{getIsolatedShift}}.
 #'
 #' @param n Number of observations \eqn{T}.
-#' @param l Block length.
+#' @param l Spacing between candidate change-points: a new shift column (block)
+#'   starts every \code{l} observations after the warm-up, so \code{l = 1}
+#'   places a candidate at every time point.
 #' @param w Warm-up (reference) period.
 #' @param pattern \code{"sustained"} (default) or \code{"isolated"}.
 #' @return The \code{n x r} design matrix \code{H}.
@@ -54,7 +56,9 @@ bbqDesign <- function(n, l, w, pattern = c("sustained", "isolated")) {
 #' \code{loss = "score"} at \eqn{\tau = (0.25, 0.50, 0.75)}.
 #'
 #' @param y Numeric series.
-#' @param l Block length.
+#' @param l Spacing between candidate change-points: a new shift column (block)
+#'   starts every \code{l} observations after the warm-up, so \code{l = 1}
+#'   places a candidate at every time point.
 #' @param w Warm-up period.
 #' @param prior Prior on the shift coefficients (Section 2.3, Appendix B).
 #' @param pattern \code{"sustained"} or \code{"isolated"} (see \code{\link{bbqDesign}}).
@@ -145,7 +149,9 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
 #' \code{adjust = "raw"}.
 #'
 #' @param fit A fit from \code{\link{bbqFit}}.
-#' @param l Block length.
+#' @param l Spacing between candidate change-points: a new shift column (block)
+#'   starts every \code{l} observations after the warm-up, so \code{l = 1}
+#'   places a candidate at every time point.
 #' @param w Warm-up period.
 #' @param y The series (defaults to \code{fit$y}).
 #' @param FAP0 Nominal false alarm probability.

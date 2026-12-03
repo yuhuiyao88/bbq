@@ -6,8 +6,9 @@
 #' regime changes, or structural breaks).
 #'
 #' @param n Integer \eqn{\ge 1}. Number of rows (time points or observations).
-#' @param l Integer \eqn{\ge 1}. Nominal block length. Columns are created every
-#'   \code{l} positions after the warm-up; the last block may be shorter to reach \code{n}.
+#' @param l Integer \eqn{\ge 1}. Spacing between candidate change-points. Columns
+#'   are created every \code{l} positions after the warm-up (\code{l = 1} places a
+#'   candidate at every time point); the last block may be shorter to reach \code{n}.
 #' @param w Integer \eqn{\ge 0}. Warm-up (initial zeros). No columns start before
 #'   row \code{w + 1}. Defaults to \code{0}.
 #'
@@ -21,7 +22,7 @@
 #'   represents a sustained shift starting at its block’s first row.
 #'
 #' @examples
-#' # 20 points, blocks of length 5, no warm-up:
+#' # 20 points, spacing 5, no warm-up:
 #' S <- getSustainedShift(n = 20, l = 5)
 #' dim(S)     # 20 x 4
 #' S[1:8, ]   # first rows show the staggered "on" times
@@ -53,7 +54,8 @@ getSustainedShift <- function(n, l, w = 0) {
 #' (e.g., short interventions, windowed basis functions).
 #'
 #' @param n Integer \eqn{\ge 1}. Number of rows (time points or observations).
-#' @param l Integer \eqn{\ge 1}. Block length for each column. The last block
+#' @param l Integer \eqn{\ge 1}. Spacing between candidate change-points, which is
+#'   also the run length of each column. The last block
 #'   may be shorter if it would exceed \code{n}.
 #' @param w Integer \eqn{\ge 0}. Warm-up (initial zeros). No columns start before
 #'   row \code{w + 1}. Defaults to \code{0}.
@@ -69,7 +71,7 @@ getSustainedShift <- function(n, l, w = 0) {
 #'   represents an isolated shift of length \code{l} (last column possibly shorter).
 #'
 #' @examples
-#' # 20 points, blocks of length 5:
+#' # 20 points, spacing 5:
 #' H <- getIsolatedShift(n = 20, l = 5)
 #' dim(H)     # 20 x 4
 #' colSums(H) # each column has about 5 ones
@@ -101,8 +103,9 @@ getIsolatedShift <- function(n, l, w = 0) {
 #' or progressive regime changes).
 #'
 #' @param n Integer \eqn{\ge 1}. Number of rows (time points or observations).
-#' @param l Integer \eqn{\ge 1}. Nominal block length. Columns are created every
-#'   \code{l} positions after the warm-up; the last block may be shorter to reach \code{n}.
+#' @param l Integer \eqn{\ge 1}. Spacing between candidate change-points. Columns
+#'   are created every \code{l} positions after the warm-up (\code{l = 1} places a
+#'   candidate at every time point); the last block may be shorter to reach \code{n}.
 #' @param w Integer \eqn{\ge 0}. Warm-up (initial zeros). No columns start before
 #'   row \code{w + 1}. Defaults to \code{0}.
 #'
@@ -118,7 +121,7 @@ getIsolatedShift <- function(n, l, w = 0) {
 #'   represents a linear ramp starting at its block's first row.
 #'
 #' @examples
-#' # 20 points, blocks of length 5, no warm-up:
+#' # 20 points, spacing 5, no warm-up:
 #' D <- getGradualDrift(n = 20, l = 5)
 #' dim(D)     # 20 x 4
 #' D[1:8, ]   # first rows show staggered linear ramps

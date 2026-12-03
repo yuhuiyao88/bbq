@@ -25,7 +25,7 @@ detectChangepoints_gamma(
 
 \item{taus}{Quantile levels}
 
-\item{l}{Block length (for converting H-column to observation)}
+\item{l}{Spacing between candidate change-points (for converting H-column to observation)}
 
 \item{w}{Warm-up period}
 

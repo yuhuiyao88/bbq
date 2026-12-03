@@ -24,7 +24,9 @@ bbq(
 \arguments{
 \item{y}{Numeric series.}
 
-\item{l}{Block length.}
+\item{l}{Spacing between candidate change-points: a new shift column (block)
+starts every \code{l} observations after the warm-up, so \code{l = 1}
+places a candidate at every time point.}
 
 \item{w}{Warm-up period.}
 

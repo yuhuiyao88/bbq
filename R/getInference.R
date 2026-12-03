@@ -598,7 +598,7 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'
 #' @param fit_result Full result from getModel()
 #' @param taus Quantile levels
-#' @param l Block length (for converting H-column to observation)
+#' @param l Spacing between candidate change-points (for converting H-column to observation)
 #' @param w Warm-up period
 #' @param signal_position Method to determine signal position within a significant block:
 #'   - "first": First observation in the block (the block onset)

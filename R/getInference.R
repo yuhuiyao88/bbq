@@ -493,11 +493,18 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
   z_mat    <- matrix(z_vec, ncell, r)
   zt_mat   <- matrix(zt,    ncell, r)
   cellstat <- zt_mat^2                      # cell-specific test: whitened squared z
+  # Back-transform to the gamma scale (control chart): z~_k = W_kk gbar_k + sum_{l!=k} W_kl gbar_l
+  # with W = Sigma^{-1/2}, so |z~_k| > c  <=>  gbar_k outside CL_k +/- c / W_kk, where
+  # CL_k = gbar_k - z~_k / W_kk. Keep gbar and diag(W) so the limits can be rebuilt for any c.
+  gbar_mat <- matrix(cbar, ncell, r)
+  wdiag    <- matrix(diag(Sinvsqrt), ncell, r)
   if (!is.null(rowlab))
-    rownames(z_mat) <- rownames(zt_mat) <- rownames(cellstat) <- rowlab
+    rownames(z_mat) <- rownames(zt_mat) <- rownames(cellstat) <-
+      rownames(gbar_mat) <- rownames(wdiag) <- rowlab
   blk <- lapply(seq_len(r), function(j) ((j - 1L) * ncell + 1L):(j * ncell))
 
   out <- list(z = z_mat, z_white = zt_mat, cellstat = cellstat, R = R,
+              gamma_bar = gbar_mat, w_diag = wdiag,
               overall_t2 = NA_real_, overall_t2_p = NA_real_,
               overall_ui = NA_real_, overall_ui_p = NA_real_,
               ui = NULL, hotelling_t2 = NULL)
@@ -682,7 +689,9 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #' @param seed Random seed (only used when generating new Laplace samples).
 #' @return A list. \code{tests[[basis]]} (\code{"quantile"} / \code{"qss"}) carries
 #'   \code{$z} (studentized cells), \code{$z_white} (whitened), \code{$cellstat}
-#'   (whitened \eqn{\tilde z^2}), and \code{$ui} / \code{$hotelling_t2} — each with
+#'   (whitened \eqn{\tilde z^2}), \code{$gamma_bar} (posterior-mean cells
+#'   \eqn{\bar\gamma}), \code{$w_diag} (diagonal of \eqn{\Sigma_\gamma^{-1/2}},
+#'   used by \code{\link{plotGammaControlChart}}), and \code{$ui} / \code{$hotelling_t2} — each with
 #'   \code{stat}, \code{pvalue} (the block posterior probability p_j of
 #'   Eqs. (21)/(23)), \code{adjp_holm/bonf/bh} (adjusted posterior probabilities),
 #'   \code{c_block}, \code{c_calib} (the charting constants), and
@@ -875,7 +884,7 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
 
   # nested, fully-symmetric results: tests[[basis]] has $z, $z_white, $cellstat,
   # $ui, $hotelling_t2 (each with stat/pvalue/adjp_*/sig_*), and $overall_{ui,t2}(_p).
-  keep <- c("z", "z_white", "cellstat", "ui", "hotelling_t2",
+  keep <- c("z", "z_white", "cellstat", "gamma_bar", "w_diag", "ui", "hotelling_t2",
             "overall_ui", "overall_ui_p", "overall_t2", "overall_t2_p")
   tests <- list(quantile = if (!is.null(q_res))      q_res[keep]      else NULL,
                 qss      = if (!is.null(qss_res))    qss_res[keep]    else NULL,

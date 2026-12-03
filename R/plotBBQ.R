@@ -816,3 +816,126 @@ plotBBQSummary <- function(fit, detection, time = NULL, basis = c("lmom", "qss")
   if (!is.null(title)) fig <- fig + patchwork::plot_annotation(title = title)
   fig
 }
+
+
+#' Control chart of the block-shift coefficients on the gamma scale
+#'
+#' A Shewhart-style chart of the posterior-mean shift coefficients
+#' \eqn{\bar\gamma_{q,j}}, one panel per row of the chosen basis (quantile
+#' level, QSS or L-moment contrast) with the blocks on the x axis. The control
+#' limits are the current whitened cut-off back-transformed to the
+#' \eqn{\gamma} scale, so a point lies outside its limits exactly when the
+#' whitened cell \eqn{|\tilde z_{q,j}|} exceeds its charting constant.
+#'
+#' With \eqn{W = \Sigma_\gamma^{-1/2}} and \eqn{\tilde z = W\bar\gamma}, cell
+#' \eqn{k = (q, j)} satisfies
+#' \eqn{\tilde z_k = W_{kk}\bar\gamma_k + \sum_{l \ne k} W_{kl}\bar\gamma_l}, so
+#' \eqn{|\tilde z_k| > c_j} if and only if \eqn{\bar\gamma_k} lies outside
+#' \deqn{CL_k \pm c_j / W_{kk}, \qquad CL_k = \bar\gamma_k - \tilde z_k / W_{kk}
+#'   = -\frac{1}{W_{kk}}\sum_{l \ne k} W_{kl}\bar\gamma_l.}
+#' The identity is exact. Because the whitening is global, the centre
+#' \eqn{CL_k} depends on the other cells' estimates, so each point carries its
+#' own limits (drawn as steps) rather than one horizontal band, and the
+#' half-width \eqn{c_j / W_{kk}} never exceeds \eqn{c_j \sigma_k}.
+#'
+#' The constant \eqn{c_j} is the UI cell constant of the rule recorded in
+#' \code{detection$adjust}, \eqn{\Phi^{-1}((1 + (1 - t_j)^{1/m}) / 2)}, or the
+#' calibrated constant under \code{adjust = "calib"}. Blocks the rule flags are
+#' shaded, and the cells localized inside them are drawn in crimson.
+#'
+#' @param detection A \code{detectChangepoints_gamma()} result.
+#' @param basis Which family to chart: \code{"quantile"} (default), \code{"qss"}
+#'   or \code{"lmom"}.
+#' @param block_labels Optional labels for the block (x) axis.
+#' @param label_every Show every \code{label_every}-th block label.
+#' @param show_center Logical; draw the centre \eqn{CL_k} as a dotted step
+#'   (default \code{TRUE}).
+#' @param title Optional plot title.
+#' @param xlab,ylab Axis labels.
+#' @return A ggplot object; its \code{data} holds \code{gamma_bar}, \code{CL},
+#'   \code{LCL}, \code{UCL}, \code{c} and the flags for each cell.
+#' @export
+plotGammaControlChart <- function(detection, basis = c("quantile", "qss", "lmom"),
+                                  block_labels = NULL, label_every = NULL,
+                                  show_center = TRUE, title = NULL,
+                                  xlab = "block", ylab = expression(bar(gamma))) {
+  .bbq_need_ggplot2()
+  basis <- match.arg(basis)
+  pal <- .bbq_pal
+  res <- detection$tests[[basis]]
+  if (is.null(res))
+    stop("basis '", basis, "' was not run in this detection object.", call. = FALSE)
+  if (is.null(res$gamma_bar) || is.null(res$w_diag))
+    stop("this detection object has no gamma_bar / w_diag; rerun detectChangepoints_gamma().",
+         call. = FALSE)
+  adjust <- if (!is.null(detection$adjust)) detection$adjust else "raw"
+  fam <- res$ui
+  if (is.null(fam) || is.null(fam$cell_c[[adjust]]))
+    stop("no UI cell constants for rule '", adjust, "'; run detectChangepoints_gamma() ",
+         "with statistic = \"ui\".", call. = FALSE)
+
+  gb <- res$gamma_bar; wd <- res$w_diag; zt <- res$z_white
+  ncell <- nrow(gb); r <- ncol(gb)
+  cc <- fam$cell_c[[adjust]]
+  rowlab <- rownames(gb)
+  if (is.null(rowlab)) rowlab <- paste0("cell ", seq_len(ncell))
+  if (basis == "quantile") rowlab <- paste0("tau = ", trimws(rowlab))
+  blk <- if (!is.null(block_labels)) block_labels else seq_len(r)
+  if (length(blk) != r) stop("block_labels must have length ", r, ".", call. = FALSE)
+  every <- if (!is.null(label_every)) max(1L, as.integer(label_every))
+           else if (r <= 12L) 1L else ceiling(r / 8)
+  brk <- seq(1L, r, by = every)
+
+  sig_blocks <- fam[[adjust]]
+  cellm <- fam$cells[[adjust]]
+  if (is.null(cellm)) cellm <- matrix(FALSE, ncell, r)
+
+  d <- expand.grid(ri = seq_len(ncell), bj = seq_len(r))
+  k <- cbind(d$ri, d$bj)
+  d$row   <- factor(rowlab[d$ri], levels = rowlab)
+  d$gamma_bar <- gb[k]
+  d$c     <- cc[d$bj]
+  d$half  <- d$c / wd[k]
+  d$CL    <- gb[k] - zt[k] / wd[k]
+  d$LCL   <- d$CL - d$half
+  d$UCL   <- d$CL + d$half
+  d$outside   <- abs(zt[k]) > d$c
+  d$localized <- as.logical(cellm[k])
+  d$block_sig <- d$bj %in% sig_blocks
+
+  # each point's limits as a flat step one block wide, centred on the point
+  seg <- d[, c("row", "bj", "CL", "LCL", "UCL")]
+  seg$x0 <- seg$bj - 0.45; seg$x1 <- seg$bj + 0.45
+  shade <- data.frame(xmin = sig_blocks - 0.5, xmax = sig_blocks + 0.5)
+
+  g <- ggplot2::ggplot(d, ggplot2::aes(x = bj, y = gamma_bar))
+  if (nrow(shade))
+    g <- g + ggplot2::geom_rect(data = shade, inherit.aes = FALSE,
+                                ggplot2::aes(xmin = xmin, xmax = xmax, ymin = -Inf, ymax = Inf),
+                                fill = pal$gray, alpha = 0.25)
+  g <- g +
+    ggplot2::geom_hline(yintercept = 0, color = pal$steel, linewidth = 0.3) +
+    ggplot2::geom_segment(data = seg, inherit.aes = FALSE,
+                          ggplot2::aes(x = x0, xend = x1, y = UCL, yend = UCL),
+                          color = pal$crimson, linewidth = 0.5) +
+    ggplot2::geom_segment(data = seg, inherit.aes = FALSE,
+                          ggplot2::aes(x = x0, xend = x1, y = LCL, yend = LCL),
+                          color = pal$crimson, linewidth = 0.5)
+  if (isTRUE(show_center))
+    g <- g + ggplot2::geom_segment(data = seg, inherit.aes = FALSE,
+                                   ggplot2::aes(x = x0, xend = x1, y = CL, yend = CL),
+                                   color = pal$steel, linewidth = 0.3, linetype = "dotted")
+  g <- g +
+    ggplot2::geom_line(color = pal$ink, linewidth = 0.3) +
+    ggplot2::geom_point(ggplot2::aes(color = localized), size = 1.6, show.legend = FALSE) +
+    ggplot2::scale_color_manual(values = c(`FALSE` = pal$ink, `TRUE` = pal$crimson)) +
+    ggplot2::scale_x_continuous(breaks = brk, labels = as.character(blk)[brk],
+                                expand = ggplot2::expansion(add = 0.5)) +
+    ggplot2::facet_wrap(~ row, ncol = 1, scales = "free_y", strip.position = "left") +
+    ggplot2::labs(x = xlab, y = ylab, title = title) +
+    .bbq_theme() +
+    ggplot2::theme(strip.placement = "outside")
+  if (!is.null(block_labels))
+    g <- g + ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1))
+  g
+}

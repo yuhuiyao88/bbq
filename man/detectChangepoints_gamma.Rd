@@ -121,7 +121,9 @@ carry no decision arguments of their own.}
 \value{
 A list. \code{tests[[basis]]} (\code{"quantile"} / \code{"qss"}) carries
   \code{$z} (studentized cells), \code{$z_white} (whitened), \code{$cellstat}
-  (whitened \eqn{\tilde z^2}), and \code{$ui} / \code{$hotelling_t2} — each with
+  (whitened \eqn{\tilde z^2}), \code{$gamma_bar} (posterior-mean cells
+  \eqn{\bar\gamma}), \code{$w_diag} (diagonal of \eqn{\Sigma_\gamma^{-1/2}},
+  used by \code{\link{plotGammaControlChart}}), and \code{$ui} / \code{$hotelling_t2} — each with
   \code{stat}, \code{pvalue} (the block posterior probability p_j of
   Eqs. (21)/(23)), \code{adjp_holm/bonf/bh} (adjusted posterior probabilities),
   \code{c_block}, \code{c_calib} (the charting constants), and

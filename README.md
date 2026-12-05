@@ -21,7 +21,7 @@ cells responsible are identified.
 remotes::install_github("yuhuiyao88/bbq")
 ```
 
-The package compiles its Stan model on first use in each R session (a few minutes).
+The Stan model is compiled once, when the package is installed (a few minutes; on Windows this needs Rtools).
 
 ## The manuscript workflow
 
@@ -35,7 +35,7 @@ The package compiles its Stan model on first use in each R session (a few minute
 | Figures 6-8 | `plotQuantileProcess()`, `plotQSSProcess()`, `plotGammaHeatmap()` |
 
 ```r
-library(bbq)   # the Stan model compiles on the first fit of each session
+library(bbq)
 
 # Synthetic AR(1) series generated as in the reference setting P05 of
 # Section 4.1: phi = 0.5, T = 365, l = 30, w = 30, stationary start, scaled to

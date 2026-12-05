@@ -63,7 +63,7 @@ bbqFit(
   iq_em_warm_jitter = c(0.01, 0.02, 0.05),
   iq_em_estep = c("closed", "draws"),
   iq_em_inner_iter = NULL,
-  ar1 = FALSE,
+  ar1 = TRUE,
   lambda_phi2_a = 1,
   lambda_phi2_b = 0.05,
   Q_identity = FALSE,
@@ -126,8 +126,9 @@ Eq. 16). Defaults 0.1 and 2.}
 \item{slab_pi_a, slab_pi_b}{Shape parameters \eqn{a_\pi, b_\pi} of the Beta prior on
 the mixing weight \eqn{\pi_{slab}}. Defaults 1 and 1.}
 
-\item{ar1}{\code{FALSE} (default): i.i.d. errors. \code{TRUE}: the AR(1) error of Eq. (1),
-one coefficient \eqn{\phi_q} per quantile level (see \code{\link{getModel}}).}
+\item{ar1}{\code{TRUE} (default): the AR(1) error of Eq. (1),
+one coefficient \eqn{\phi_q} per quantile level (see \code{\link{getModel}}).
+\code{FALSE}: i.i.d. errors.}
 
 \item{lambda_phi2_a, lambda_phi2_b}{Shape \eqn{a_{\lambda_\varphi}} and rate
 \eqn{b_{\lambda_\varphi}} of the Gamma hyperprior on \eqn{\lambda_{\varphi,q}^2}

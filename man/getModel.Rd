@@ -49,7 +49,7 @@ getModel(
   map_tol_rel_obj = 100,
   map_iter = 10000,
   map_history_size = 25,
-  fit_method = c("mcmc", "map_mcmc", "map"),
+  fit_method = c("map", "mcmc", "map_mcmc"),
   laplace_n_samples = 1000,
   prior_beta = c("normal", "lasso", "spike_slab", "group_lasso", "het_group_lasso",
     "adaptive_lasso"),
@@ -68,7 +68,7 @@ getModel(
   iq_em_warm_jitter = c(0.01, 0.02, 0.05),
   iq_em_estep = c("closed", "draws"),
   iq_em_inner_iter = NULL,
-  ar1 = FALSE,
+  ar1 = TRUE,
   lambda_phi2_a = 1,
   lambda_phi2_b = 0.05,
   Q_identity = FALSE,
@@ -267,7 +267,7 @@ A larger history improves the curvature approximation on this ridge-shaped
 objective, typically reducing the iteration count without loosening any
 stopping tolerance.}
 
-\item{fit_method}{One of "mcmc", "map_mcmc", or "map":
+\item{fit_method}{One of "map" (default), "mcmc", or "map_mcmc":
 \itemize{
   \item "mcmc": Estimators are posterior median from MCMC; posterior draws from MCMC.
   \item "map_mcmc": Estimators are MAP; posterior draws from MCMC (MAP used as init).
@@ -374,13 +374,13 @@ but rstan restarts the L-BFGS memory). Tested in the ar_ext5 smoke test
 (2026-09-04); the E-step then evaluates the Laplace approximation at a point that
 is not the mode, so the trace should be read with that in mind.}
 
-\item{ar1}{Logical. \code{FALSE} (default): i.i.d. errors. \code{TRUE}: the error follows
+\item{ar1}{Logical. \code{TRUE} (default): the error follows
 the AR(1) model of Eq. (1), \eqn{\xi_{q,t} = \phi_q \xi_{q,t-1} + \varepsilon_{q,t}} with
 \eqn{\xi_{q,t} = y_t - \eta_{q,t}}, \eqn{\xi_{q,0} = 0}, and the score of Eq. (13) is
 evaluated at \eqn{\varepsilon_{q,t}}. Each quantile level has its own coefficient
 \eqn{\phi_q = 2/(1 + e^{-\varphi_q}) - 1} (Jones 1980), with the prior set by
 \code{prior_phi}. The NC penalty is then applied to the conditional quantile
-\eqn{Q_{\tau_q}(t) = \eta_{q,t} + \phi_q \xi_{q,t-1}}.}
+\eqn{Q_{\tau_q}(t) = \eta_{q,t} + \phi_q \xi_{q,t-1}}. \code{FALSE}: i.i.d. errors.}
 
 \item{lambda_phi2_a, lambda_phi2_b}{Shape and rate of the Gamma hyperprior on
 \eqn{\lambda_{\varphi,q}^2} (\code{prior_phi = "adaptive_lasso"}); the defaults 1 and

@@ -66,8 +66,9 @@ bbqDesign <- function(n, l, w, pattern = c("sustained", "isolated")) {
 #' @param lambda_nc Non-crossing weight \eqn{\lambda_{nc}} of Eq. (14).
 #' @param seed Random seed.
 #' @param verbose Print progress.
-#' @param ar1 \code{FALSE} (default): i.i.d. errors. \code{TRUE}: the AR(1) error of Eq. (1),
+#' @param ar1 \code{TRUE} (default): the AR(1) error of Eq. (1),
 #'   one coefficient \eqn{\phi_q} per quantile level (see \code{\link{getModel}}).
+#'   \code{FALSE}: i.i.d. errors.
 #' @param prior_phi Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}: \code{"adaptive_lasso"}
 #'   (default; Leng, Tran and Nott 2014, one rate per quantile level) or \code{"uniform"}
 #'   (\eqn{\phi_q \sim} Uniform(-1, 1), as in Chen et al. 2026).
@@ -123,7 +124,7 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
                     slab_pi_b = 1, iq_smooth = 1e-04, iq_em_lp_tol = 0.01,
                     iq_em_warm_jitter = c(0.01, 0.02, 0.05),
                     iq_em_estep = c("closed", "draws"), iq_em_inner_iter = NULL,
-                    ar1 = FALSE, lambda_phi2_a = 1, lambda_phi2_b = 0.05,
+                    ar1 = TRUE, lambda_phi2_a = 1, lambda_phi2_b = 0.05,
                     Q_identity = FALSE, prior_phi = c("adaptive_lasso", "uniform"),
                     ar1_lag = c("previous_day", "previous_fold_row")) {
   prior <- match.arg(prior)
@@ -232,7 +233,7 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
                    slab_pi_b = 1, iq_smooth = 1e-04, iq_em_lp_tol = 0.01,
                    iq_em_warm_jitter = c(0.01, 0.02, 0.05),
                    iq_em_estep = c("closed", "draws"), iq_em_inner_iter = NULL,
-                   ar1 = FALSE, lambda_phi2_a = 1, lambda_phi2_b = 0.05,
+                   ar1 = TRUE, lambda_phi2_a = 1, lambda_phi2_b = 0.05,
                    Q_identity = FALSE, prior_phi = c("adaptive_lasso", "uniform"),
                    fit_method = c("map", "mcmc", "map_mcmc"), map_hessian = TRUE,
                    chains = 1, iter = 1500, warmup = 500, control = list(adapt_delta = 0.99),
@@ -373,7 +374,7 @@ bbq <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "g
                 beta_slab_pi_b = 1, spike_sd = 0.1, slab_sd = 2, slab_pi_a = 1,
                 slab_pi_b = 1, iq_smooth = 1e-04, iq_em_lp_tol = 0.01,
                 iq_em_warm_jitter = c(0.01, 0.02, 0.05),
-                iq_em_estep = c("closed", "draws"), iq_em_inner_iter = NULL, ar1 = FALSE,
+                iq_em_estep = c("closed", "draws"), iq_em_inner_iter = NULL, ar1 = TRUE,
                 lambda_phi2_a = 1, lambda_phi2_b = 0.05, Q_identity = FALSE,
                 prior_phi = c("adaptive_lasso", "uniform"),
                 fit_method = c("map", "mcmc", "map_mcmc"), map_hessian = TRUE, chains = 1,

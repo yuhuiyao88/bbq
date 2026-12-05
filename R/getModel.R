@@ -608,20 +608,20 @@
 #'   |z| = 20) once a curve is ~20 bandwidths away from the data, leaving zero
 #'   gradient; random inits can start (or wander) into such flat regions and
 #'   produce runaway MAP modes.
-#' @param fit_method One of "mcmc", "map_mcmc", or "map":
+#' @param fit_method One of "map" (default), "mcmc", or "map_mcmc":
 #'   \itemize{
 #'     \item "mcmc": Estimators are posterior median from MCMC; posterior draws from MCMC.
 #'     \item "map_mcmc": Estimators are MAP; posterior draws from MCMC (MAP used as init).
 #'     \item "map": Estimators are MAP; posterior draws from Laplacian approximation.
 #'   }
 #' @param laplace_n_samples Number of samples for Laplacian approximation (when fit_method = "map").
-#' @param ar1 Logical. \code{FALSE} (default): i.i.d. errors. \code{TRUE}: the error follows
+#' @param ar1 Logical. \code{TRUE} (default): the error follows
 #'   the AR(1) model of Eq. (1), \eqn{\xi_{q,t} = \phi_q \xi_{q,t-1} + \varepsilon_{q,t}} with
 #'   \eqn{\xi_{q,t} = y_t - \eta_{q,t}}, \eqn{\xi_{q,0} = 0}, and the score of Eq. (13) is
 #'   evaluated at \eqn{\varepsilon_{q,t}}. Each quantile level has its own coefficient
 #'   \eqn{\phi_q = 2/(1 + e^{-\varphi_q}) - 1} (Jones 1980), with the prior set by
 #'   \code{prior_phi}. The NC penalty is then applied to the conditional quantile
-#'   \eqn{Q_{\tau_q}(t) = \eta_{q,t} + \phi_q \xi_{q,t-1}}.
+#'   \eqn{Q_{\tau_q}(t) = \eta_{q,t} + \phi_q \xi_{q,t-1}}. \code{FALSE}: i.i.d. errors.
 #' @param prior_phi Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}:
 #'   \code{"adaptive_lasso"} (default), the adaptive LASSO hierarchy of Leng, Tran and Nott
 #'   (2014) with one rate per quantile level, \eqn{\varphi_q | \omega_q^2 \sim N(0, \omega_q^2)},
@@ -765,7 +765,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
                         map_tol_rel_obj = 1e2,
                         map_iter = 10000,
                         map_history_size = 25,
-                        fit_method = c("mcmc", "map_mcmc", "map"),
+                        fit_method = c("map", "mcmc", "map_mcmc"),
                         laplace_n_samples = 1000,
                         prior_beta = c("normal", "lasso", "spike_slab",
                                        "group_lasso", "het_group_lasso", "adaptive_lasso"),
@@ -783,7 +783,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
                         iq_em_warm_jitter = c(0.01, 0.02, 0.05),
                         iq_em_estep = c("closed", "draws"),
                         iq_em_inner_iter = NULL,
-                        ar1 = FALSE,
+                        ar1 = TRUE,
                         lambda_phi2_a = 1, lambda_phi2_b = 0.05,
                         Q_identity = FALSE,
                         prior_phi = c("adaptive_lasso", "uniform"),

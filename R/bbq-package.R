@@ -12,6 +12,11 @@
 #'
 #' @importFrom stats dbeta dgamma dnorm plogis
 #' @importFrom utils globalVariables
+#' @import Rcpp
+#' @import methods
+#' @importFrom rstantools rstan_config
+#' @importFrom RcppParallel RcppParallelLibs
+#' @useDynLib bbq, .registration = TRUE
 #' @keywords internal
 "_PACKAGE"
 

@@ -37,26 +37,27 @@ The Stan model is compiled once, when the package is installed (a few minutes; o
 ```r
 library(bbq)
 
-# Synthetic AR(1) series generated as in the reference setting P05 of
-# Section 4.1: phi = 0.5, T = 365, l = 30, w = 30, stationary start, scaled to
-# unit marginal variance, and a location shift of 1.0002 in the innovations
-# (total-variation distance 0.383) from observation 292 = 0.8 T onward.
+# Synthetic AR(1) series: phi = 0.8, T = 365, l = 30, w = 30, stationary start,
+# scaled to unit marginal variance, and a location shift of 1.0002 in the
+# innovations (total-variation distance 0.383) from observation 292 = 0.8 T onward.
 set.seed(2026)
-n <- 365; phi <- 0.5; ar_sd <- 1 / sqrt(1 - phi^2)
+n <- 365; phi <- 0.8; ar_sd <- 1 / sqrt(1 - phi^2)
 s <- rnorm(n); s[292:n] <- s[292:n] + 1.0002
 y <- numeric(n); y[1] <- rnorm(1, 0, ar_sd)
 for (t in 2:n) y[t] <- phi * y[t - 1] + s[t]
 y <- y / ar_sd
 
 # End to end (Steps 1-6): cross-validation over the Section 4 grid, refit of
-# the selected configuration on all T observations, and detection.
+# the selected configuration on all T observations, and detection. The fit uses
+# the AR(1) error of Eq. (1) by default (ar1 = TRUE; ar1 = FALSE gives i.i.d. errors).
 out <- bbq(y, l = 30, w = 30, prior = "spike_slab_lasso")
-out$settings[c("lambda_iq", "shrinkage")]   # selected by Eq. (18): lambda_iq = 1000, spike sd = 0.1
+out$settings[c("lambda_iq", "shrinkage")]   # selected by Eq. (18): lambda_iq = 1, spike sd = 0.15
+out$fit$map$par[sprintf("phi[%d]", 1:3)]    # AR(1) coefficients phi_q: 0.75 0.80 0.74
 det <- out$detection
-det$tests$qss$ui$raw                        # OOC blocks on the QSS basis (Eq. 21): 9 10
-det$tests$qss$ui$cells$raw[, det$tests$qss$ui$raw, drop = FALSE]   # location cells only
-det$detected_blocks$signal_obs[det$tests$qss$ui$raw]               # localized change-points (Eq. 25): 273 303
-det$tests$qss$overall_ui_p                  # overall UI p-value (Eq. 22)
+det$tests$qss$ui$raw                        # OOC blocks on the QSS basis (Eq. 21): 10
+det$tests$qss$ui$cells$raw[, det$tests$qss$ui$raw, drop = FALSE]   # location cell only
+det$detected_blocks$signal_obs[det$tests$qss$ui$raw]               # localized change-point (Eq. 25): 301
+det$tests$qss$overall_ui_p                  # overall UI p-value (Eq. 22): 0.24
 
 # Figures 6-8 for the QSS basis
 plotQuantileProcess(out$fit, detection = det, basis = "qss")
@@ -74,10 +75,11 @@ fit <- bbqFit(y, l = 30, w = 30, prior = "spike_slab_lasso",
 det <- bbqDetect(fit, l = 30, w = 30)
 ```
 
-Blocks 9 and 10 cover observations 271-300 and 301-330, so the shift at
-observation 292 is found in the block that contains it and in the next one.
-The end-to-end run takes about five minutes on a laptop, most of it the 20
-cross-validation configurations.
+Block 10 covers observations 301-330, the block after the one that contains the
+shift at observation 292 (block 9, observations 271-300). With `ar1 = FALSE` the
+same data give blocks 4, 9 and 10, where block 4 (observations 121-150) is a
+false alarm. The end-to-end run takes under two minutes on a desktop, most of it
+the 20 cross-validation configurations.
 
 The shrinkage hyperparameter is the spike standard deviation for
 `"spike_slab"` and `"spike_slab_lasso"`, and the gamma hyperprior rate

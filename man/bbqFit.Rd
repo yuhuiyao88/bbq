@@ -12,10 +12,69 @@ bbqFit(
     "adaptive_lasso"),
   pattern = c("sustained", "isolated"),
   lambda_iq,
-  shrinkage,
+  shrinkage = NULL,
   lambda_nc = 50,
   n_draws = 20000,
-  seed = 1
+  seed = 1,
+  verbose = FALSE,
+  X = NULL,
+  offset = NULL,
+  alpha = 0.75,
+  eps_w = 1e-06,
+  c_sigma = 1,
+  base_scale = NULL,
+  beta0_loc = NULL,
+  beta0_scale = NULL,
+  beta_sd = 1,
+  adaptive_iq = FALSE,
+  iq_em_max_iter = 60,
+  iq_em_step = c("fixedpoint", "recursion"),
+  adaptive_beta = TRUE,
+  lambda_beta2_a = 1,
+  lambda_beta2_b = 0.05,
+  lambda_beta2_fixed = 1,
+  adaptive_gamma = TRUE,
+  lambda_lasso2_a = 1,
+  lambda_lasso2_b = 0.05,
+  lambda_lasso2_fixed = 1,
+  log_flag = 0,
+  jittering = 0,
+  map_init = c("pilot", "prior_center", "random"),
+  map_init_values = NULL,
+  map_tol_obj = 1e-12,
+  map_tol_grad = 1e-08,
+  map_tol_rel_grad = 100,
+  map_tol_param = 1e-08,
+  map_tol_rel_obj = 100,
+  map_iter = 10000,
+  map_history_size = 25,
+  prior_beta = c("normal", "lasso", "spike_slab", "group_lasso", "het_group_lasso",
+    "adaptive_lasso"),
+  beta_spike_sd = 0.1,
+  beta_slab_sd = 2,
+  beta_slab_pi_a = 1,
+  beta_slab_pi_b = 1,
+  spike_sd = 0.1,
+  slab_sd = 2,
+  slab_pi_a = 1,
+  slab_pi_b = 1,
+  iq_smooth = 1e-04,
+  iq_em_lp_tol = 0.01,
+  iq_em_warm_jitter = c(0.01, 0.02, 0.05),
+  iq_em_estep = c("closed", "draws"),
+  iq_em_inner_iter = NULL,
+  ar1 = FALSE,
+  lambda_phi2_a = 1,
+  lambda_phi2_b = 0.05,
+  Q_identity = FALSE,
+  prior_phi = c("adaptive_lasso", "uniform"),
+  fit_method = c("map", "mcmc", "map_mcmc"),
+  map_hessian = TRUE,
+  chains = 1,
+  iter = 1500,
+  warmup = 500,
+  control = list(adapt_delta = 0.99),
+  ar1_prev = NULL
 )
 }
 \arguments{
@@ -31,8 +90,10 @@ bbqFit(
 
 \item{lambda_iq}{Interquantile weight \eqn{\lambda_{iq}} (scalar).}
 
-\item{shrinkage}{Prior-specific shrinkage hyperparameter (scalar): the spike
-standard deviation or \eqn{b_\lambda}, as in \code{\link{bbqTune}}.}
+\item{shrinkage}{Optional (default \code{NULL}). The prior-specific hyperparameter
+tuned by \code{\link{bbqTune}}, given as one scalar: it sets \code{spike_sd} for
+the spike-type priors and \code{lambda_lasso2_b} for the LASSO-type priors. It is
+an error to give it together with a different value of that argument.}
 
 \item{lambda_nc}{Non-crossing weight \eqn{\lambda_{nc}} of Eq. (14).}
 
@@ -42,6 +103,57 @@ covariance estimated from these draws, and fewer draws inflate the false alarm
 probability above its nominal level.}
 
 \item{seed}{Random seed.}
+
+\item{verbose}{Passed to \code{\link{getModel}}.}
+
+\item{X, offset, alpha, eps_w, c_sigma, base_scale, beta0_loc, beta0_scale, beta_sd, adaptive_iq, iq_em_max_iter, iq_em_step, adaptive_beta, lambda_beta2_a, lambda_beta2_b, lambda_beta2_fixed, adaptive_gamma, lambda_lasso2_fixed, log_flag, jittering, map_init, map_init_values, map_tol_obj, map_tol_grad, map_tol_rel_grad, map_tol_param, map_tol_rel_obj, map_iter, map_history_size, prior_beta, beta_spike_sd, beta_slab_sd, beta_slab_pi_a, beta_slab_pi_b, iq_smooth, iq_em_lp_tol, iq_em_warm_jitter, iq_em_estep, iq_em_inner_iter}{Passed unchanged to every \code{\link{getModel}} fit, with \code{getModel}'s
+defaults; see \code{\link{getModel}} for each. Every \code{getModel} argument is
+an argument here except those set from this function's own arguments:
+\code{y}, \code{w}, \code{seed}, \code{verbose}, \code{lambda_nc}; \code{taus}
+(the three levels 0.25, 0.50, 0.75); \code{H} (from \code{l}, \code{w},
+\code{pattern}); \code{lambda_iq2} (\code{lambda_iq^2}); \code{prior_gamma}
+(\code{prior}); and the tuning-fit settings that \code{\link{cv_copss_grid}} fixes
+(\code{fit_method = "map"}, \code{map_hessian}, \code{laplace_n_samples}).}
+
+\item{lambda_lasso2_a, lambda_lasso2_b}{Shape \eqn{a_\lambda} and rate \eqn{b_\lambda}
+of the Gamma hyperprior on \eqn{\lambda^2} for the LASSO-type priors (Appendix B).
+Defaults 1 and 0.05.}
+
+\item{spike_sd, slab_sd}{Standard deviations \eqn{\sigma_{spike}} and \eqn{\sigma_{slab}}
+of the spike and slab components (spike-and-slab and spike-and-slab LASSO priors,
+Eq. 16). Defaults 0.1 and 2.}
+
+\item{slab_pi_a, slab_pi_b}{Shape parameters \eqn{a_\pi, b_\pi} of the Beta prior on
+the mixing weight \eqn{\pi_{slab}}. Defaults 1 and 1.}
+
+\item{ar1}{\code{FALSE} (default): i.i.d. errors. \code{TRUE}: the AR(1) error of Eq. (1),
+one coefficient \eqn{\phi_q} per quantile level (see \code{\link{getModel}}).}
+
+\item{lambda_phi2_a, lambda_phi2_b}{Shape \eqn{a_{\lambda_\varphi}} and rate
+\eqn{b_{\lambda_\varphi}} of the Gamma hyperprior on \eqn{\lambda_{\varphi,q}^2}
+(\code{ar1 = TRUE}, \code{prior_phi = "adaptive_lasso"}). Defaults 1 and 0.05.
+The prior-specific hyperparameter tuned by \code{shrinkage} (\code{spike_sd} for
+the spike-type priors, \code{lambda_lasso2_b} for the LASSO-type priors) takes its
+values from the grid; the others are held at the values given here.}
+
+\item{Q_identity}{\code{FALSE} (default): the quantile kernel \eqn{Q} of Eq. (9).
+\code{TRUE}: \eqn{Q} is the identity matrix.}
+
+\item{prior_phi}{Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}: \code{"adaptive_lasso"}
+(default; Leng, Tran and Nott 2014, one rate per quantile level) or \code{"uniform"}
+(\eqn{\phi_q \sim} Uniform(-1, 1), as in Chen et al. 2026).}
+
+\item{fit_method, map_hessian, chains, iter, warmup, control}{Passed to
+\code{\link{getModel}}. The defaults (\code{fit_method = "map"},
+\code{map_hessian = TRUE}) give the MAP estimate with Hessian-based Laplace draws
+of the manuscript; \code{chains}, \code{iter}, \code{warmup}, \code{control} apply
+only to \code{fit_method = "mcmc"} or \code{"map_mcmc"}.}
+
+\item{ar1_prev}{Passed to \code{\link{getModel}} (default \code{NULL}: the fitted
+series is consecutive days).}
+
+\item{ar1_lag}{Passed to \code{\link{cv_copss_grid}}: how the AR(1) lag is formed in
+the cross-validation folds (\code{"previous_day"} or \code{"previous_fold_row"}).}
 }
 \value{
 The \code{getModel} fit, with the design matrix in \code{$H}.

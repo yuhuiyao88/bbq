@@ -50,24 +50,43 @@ pinball_loss <- function(y_val, qhat, taus) {
 #' @param taus Numeric vector of quantile levels.
 #' @param Z_val Design matrix of the evaluation fold (n x (p + r)), the same
 #'   \code{[1 | X | H]} layout used in the Stan score.
+#' @param xi_lag,phi AR(1) error (\code{getModel(ar1 = TRUE)}): \code{xi_lag} is the
+#'   n x m matrix of lags \eqn{\xi_{q,t-1} = y_{t-1} - \eta_{q,t-1}} (previous day of the
+#'   full series, 0 for the first day) and \code{phi} the fitted \eqn{\phi_q}. The score
+#'   is then evaluated at \eqn{\varepsilon_{q,t} = y_t - \eta_{q,t} - \phi_q \xi_{q,t-1}}
+#'   and Eq. (6) gains its autoregressor term (Eqs. 7-11). \code{NULL}: i.i.d. errors.
+#' @param Q_identity Use the identity matrix for \eqn{Q}, as in \code{getModel}.
 #' @return Scalar loss (negative held-out score log-likelihood), or NA if the
 #'   whitening factorization fails.
 #' @keywords internal
-score_loss <- function(y_val, qhat, taus, Z_val) {
+score_loss <- function(y_val, qhat, taus, Z_val, xi_lag = NULL, phi = NULL,
+                       Q_identity = FALSE) {
   n <- length(y_val)
   m <- length(taus)
+  ar <- !is.null(xi_lag) && !is.null(phi)
+  eps <- y_val - qhat
+  if (ar) eps <- eps - sweep(xi_lag, 2, phi, "*")
   psi <- matrix(0, n, m)
   for (j in seq_len(m)) {
-    psi[, j] <- taus[j] - as.numeric(y_val < qhat[, j])
+    psi[, j] <- taus[j] - as.numeric(eps[, j] < 0)
   }
   tryCatch({
     S <- crossprod(Z_val, psi)                       # (p+r) x m score matrix
     G <- crossprod(Z_val) / n
     diag(G) <- diag(G) + 1e-8                        # same tiny ridge as Stan
-    Qk <- outer(taus, taus, pmin) - tcrossprod(taus)
-    A <- forwardsolve(t(chol(G)), S)                 # L_G^{-1} S
+    Qk <- if (isTRUE(Q_identity)) diag(m) else outer(taus, taus, pmin) - tcrossprod(taus)
+    L_G <- t(chol(G))
+    A <- forwardsolve(L_G, S)                        # L_G^{-1} S
     B <- forwardsolve(t(chol(Qk)), t(A))             # L_Q^{-1} (L_G^{-1} S)'
-    0.5 * sum(B * B) / n                             # tr(S' G^-1 S Q^-1) / (2n)
+    out <- 0.5 * sum(B * B) / n                      # tr(S' G^-1 S Q^-1) / (2n)
+    if (ar) {                                        # autoregressor term, as in Stan
+      Cf <- backsolve(t(L_G), forwardsolve(L_G, crossprod(Z_val, xi_lag) / n))
+      Er <- xi_lag - Z_val %*% Cf                    # residualized lag (xi-tilde)
+      d  <- colSums(Er * psi)
+      K  <- Qk * crossprod(Er) / n + diag(1e-8, m)
+      out <- out + 0.5 * sum(forwardsolve(t(chol(K)), d)^2) / n
+    }
+    out
   }, error = function(e) {
     warning("score_loss failed: ", e$message)
     NA_real_
@@ -77,12 +96,15 @@ score_loss <- function(y_val, qhat, taus, Z_val) {
 
 # Both losses are computed for every fit (the fits dominate the cost); `loss`
 # only decides which one fills train_loss/val_loss and ranks the grid.
-.bbq_cv_losses <- function(y_tr, eta_tr, y_val, eta_val, taus, Z_tr, Z_val) {
+.bbq_cv_losses <- function(y_tr, eta_tr, y_val, eta_val, taus, Z_tr, Z_val,
+                           xi_tr = NULL, xi_val = NULL, phi = NULL, Q_identity = FALSE) {
+  # with the AR(1) error the tau_q-quantile is the conditional Q = eta + phi xi_{t-1}
+  cq <- function(eta, xi) if (is.null(phi) || is.null(xi)) eta else eta + sweep(xi, 2, phi, "*")
   list(
-    train_pinball = pinball_loss(y_tr, eta_tr, taus),
-    val_pinball   = pinball_loss(y_val, eta_val, taus),
-    train_score   = score_loss(y_tr, eta_tr, taus, Z_tr),
-    val_score     = score_loss(y_val, eta_val, taus, Z_val)
+    train_pinball = pinball_loss(y_tr, cq(eta_tr, xi_tr), taus),
+    val_pinball   = pinball_loss(y_val, cq(eta_val, xi_val), taus),
+    train_score   = score_loss(y_tr, eta_tr, taus, Z_tr, xi_tr, phi, Q_identity),
+    val_score     = score_loss(y_val, eta_val, taus, Z_val, xi_val, phi, Q_identity)
   )
 }
 
@@ -131,6 +153,11 @@ score_loss <- function(y_val, qhat, taus, Z_val) {
 #'   \code{train_loss}/\code{val_loss} and sorts the result.
 #' @param seed Random seed.
 #' @param verbose Print progress.
+#' @param ar1_lag With \code{ar1 = TRUE} in \code{base_args}: how the lag
+#'   \eqn{\xi_{q,t-1}} is formed in the odd/even folds. \code{"previous_day"} (default):
+#'   the previous day of the full series (a held-out day), in both the training fit
+#'   (\code{getModel(ar1_prev = )}) and the validation score. \code{"previous_fold_row"}:
+#'   the previous row of the same fold (two days earlier), fold data only.
 #'
 #' @return data.frame with grid and CV losses (\code{train_loss}, \code{val_loss},
 #'   \code{train_score}, \code{val_score}, \code{train_pinball}, \code{val_pinball}), plus \code{lambda_iq2_fit}, the mean over folds of the
@@ -153,9 +180,11 @@ cv_copss_grid <- function(y, taus, H, X = NULL, w, grid,
                               base_args = list(),
                               loss = c("score", "pinball"),
                               seed = 123,
-                              verbose = TRUE) {
+                              verbose = TRUE,
+                              ar1_lag = c("previous_day", "previous_fold_row")) {
 
   loss <- match.arg(loss)
+  ar1_lag <- match.arg(ar1_lag)
 
   # Get getModel formals for default filling
   gm_formals <- as.list(formals(getModel))
@@ -176,7 +205,9 @@ cv_copss_grid <- function(y, taus, H, X = NULL, w, grid,
     full_args["H"] <- list(H_tr)
     X_tr <- if (is.null(X)) NULL else as.matrix(X[idx_train, , drop = FALSE])
     full_args["X"] <- list(X_tr)
-    full_args["w"] <- list(w)
+    # warm-up = the fold rows that fall in the ORIGINAL warm-up period (days 1..w), so the
+    # reference prior of Sec. 2.3 is elicited from the same days as in the full-series fit
+    full_args["w"] <- list(sum(idx_train <= w))
     full_args["fit_method"] <- list("map")
     full_args["seed"] <- list(seed)
     full_args["verbose"] <- list(FALSE)
@@ -193,6 +224,21 @@ cv_copss_grid <- function(y, taus, H, X = NULL, w, grid,
     for (nm in names(row_args)) full_args[nm] <- list(row_args[[nm]])
     if (!is.null(init_values) && is.null(full_args[["map_init_values"]]))
       full_args["map_init_values"] <- list(init_values)
+    # A full-series offset is cut to the fold like y, H and X.
+    off_full <- full_args[["offset"]]
+    if (!is.null(off_full) && length(off_full) == length(y))
+      full_args["offset"] <- list(off_full[idx_train])
+    # AR(1): the fold's rows are every other day, so the lag xi_{q,t-1} is built from
+    # the PREVIOUS DAY of the full series (getModel(ar1_prev = )), not the previous row.
+    is_ar <- isTRUE(full_args[["ar1"]])
+    prev_rows <- function(idx) {
+      pr <- idx - 1L; first <- pr < 1L; pr[first] <- 1L
+      list(y = y[pr], H = H[pr, , drop = FALSE],
+           X = if (is.null(X)) NULL else as.matrix(X[pr, , drop = FALSE]),
+           offset = if (is.null(off_full) || length(off_full) != length(y)) NULL else off_full[pr],
+           first = first)
+    }
+    if (is_ar && ar1_lag == "previous_day") full_args["ar1_prev"] <- list(prev_rows(idx_train))
     # The EM's E-step averages |d| over Laplace draws, so the Hessian is required
     # whenever the EM is on; without the EM the tuning fit needs no draws.
     full_args["map_hessian"] <- list(isTRUE(full_args[["adaptive_iq"]]))
@@ -266,9 +312,37 @@ cv_copss_grid <- function(y, taus, H, X = NULL, w, grid,
         if (r > 0) as.numeric(H_val %*% gamma[j, ]) else 0
     }
 
-    res <- .bbq_cv_losses(y[idx_train], eta_tr, y[idx_val], eta_val, taus,
+    # responses on the modelling scale of the fit (log scale when log_flag = 1, with the
+    # jitter replaced by its prior mean 0.5, as in getModel)
+    y_mod <- function(v) if (isTRUE(as.integer(full_args[["log_flag"]]) == 1L))
+      log(v + 0.5 * as.integer(full_args[["jittering"]])) else v
+    xi_tr <- xi_val <- phi_hat <- NULL
+    if (is_ar) {
+      phi_hat <- as.numeric(par[sprintf("phi[%d]", seq_len(m))])
+      lag_of <- function(idx) {                      # xi_{q,t-1} from the previous day
+        pv <- prev_rows(idx)
+        Zp <- cbind(1, if (is.null(pv$X)) NULL else pv$X)
+        ep <- matrix(0, length(idx), m)
+        for (j in seq_len(m))
+          ep[, j] <- as.numeric(Zp %*% beta[j, ]) + if (r > 0) as.numeric(pv$H %*% gamma[j, ]) else 0
+        if (!is.null(pv$offset)) ep <- ep + pv$offset
+        (y_mod(pv$y) - ep) * (1 - as.numeric(pv$first))
+      }
+      if (ar1_lag == "previous_day") { xi_tr <- lag_of(idx_train); xi_val <- lag_of(idx_val) }
+    }
+    if (!is.null(off_full) && length(off_full) == length(y)) {
+      eta_tr <- eta_tr + off_full[idx_train]; eta_val <- eta_val + off_full[idx_val]
+    }
+    if (is_ar && ar1_lag == "previous_fold_row") {   # lag = previous row of the same fold
+      fold_lag <- function(yv, eta) rbind(0, (yv - eta)[-nrow(eta), , drop = FALSE])
+      xi_tr  <- fold_lag(y_mod(y[idx_train]), eta_tr)
+      xi_val <- fold_lag(y_mod(y[idx_val]), eta_val)
+    }
+    res <- .bbq_cv_losses(y_mod(y[idx_train]), eta_tr, y_mod(y[idx_val]), eta_val, taus,
                           Z_tr = cbind(X_tr_design, H_tr),
-                          Z_val = cbind(X_val, H_val))
+                          Z_val = cbind(X_val, H_val),
+                          xi_tr = xi_tr, xi_val = xi_val, phi = phi_hat,
+                          Q_identity = isTRUE(full_args[["Q_identity"]]))
     res$lambda_iq2 <- if (!is.null(fit$iq_em) && isTRUE(fit$iq_em$adaptive))
       fit$iq_em$lambda_iq2 else NA_real_
     res$map_par <- par                      # fold MAP parameters, for cv_winner_init()

@@ -104,7 +104,10 @@ block-level test. Both are built from the same posterior-whitened cell z-scores
 \eqn{\tilde z_k^2} sums to the block \eqn{T^2_j}; the overall \eqn{T^2 = \max_j T^2_j}
 with \eqn{p^{T^2} = 1 - (P(\chi^2_{ncell} \le T^2))^r} (Section 3.2; the across-block
 single-step is the Sidak (1967) correction). \code{"cell_max"}
-is a deprecated alias for \code{"ui"}. The legacy \code{calibrated}/\code{block_test}/
+is a deprecated alias for \code{"ui"}. \code{"marginal_ci"} adds the rule of
+Chen et al. (2026): each raw \eqn{\gamma_{q,j}} is flagged when its central
+\eqn{1-\alpha} posterior interval excludes 0, per quantile level, without
+multiplicity adjustment; the result is returned as \code{$marginal_ci}. The legacy \code{calibrated}/\code{block_test}/
 \code{qss} flags are derived from \code{basis} and \code{statistic} unless passed
 explicitly.}
 

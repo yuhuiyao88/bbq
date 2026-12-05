@@ -669,7 +669,10 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'   \eqn{\tilde z_k^2} sums to the block \eqn{T^2_j}; the overall \eqn{T^2 = \max_j T^2_j}
 #'   with \eqn{p^{T^2} = 1 - (P(\chi^2_{ncell} \le T^2))^r} (Section 3.2; the across-block
 #'   single-step is the Sidak (1967) correction). \code{"cell_max"}
-#'   is a deprecated alias for \code{"ui"}. The legacy \code{calibrated}/\code{block_test}/
+#'   is a deprecated alias for \code{"ui"}. \code{"marginal_ci"} adds the rule of
+#'   Chen et al. (2026): each raw \eqn{\gamma_{q,j}} is flagged when its central
+#'   \eqn{1-\alpha} posterior interval excludes 0, per quantile level, without
+#'   multiplicity adjustment; the result is returned as \code{$marginal_ci}. The legacy \code{calibrated}/\code{block_test}/
 #'   \code{qss} flags are derived from \code{basis} and \code{statistic} unless passed
 #'   explicitly.
 #' @param adjust The across-block decision rule of record: \code{"raw"}
@@ -723,9 +726,16 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
                          several.ok = TRUE)
   statistic <- if (missing(statistic)) "ui" else statistic
   statistic[statistic == "cell_max"] <- "ui"          # backward-compat alias
-  statistic <- match.arg(statistic, c("ui", "hotelling_t2"), several.ok = TRUE)
-  want_ui <- "ui"           %in% statistic
-  want_t2 <- "hotelling_t2" %in% statistic
+  statistic <- match.arg(statistic, c("ui", "hotelling_t2", "marginal_ci"), several.ok = TRUE)
+  # "marginal_ci" (Chen et al. 2026): each raw gamma is flagged when its central
+  # (1 - alpha) posterior interval excludes 0, per quantile level, with no
+  # multiplicity adjustment. It is computed alongside the block tests; when it is
+  # the only statistic requested, the UI family is still run for the standard output.
+  want_mci <- "marginal_ci" %in% statistic
+  stat_core <- setdiff(statistic, "marginal_ci")
+  if (length(stat_core) == 0L) stat_core <- "ui"
+  want_ui <- "ui"           %in% stat_core
+  want_t2 <- "hotelling_t2" %in% stat_core
   # Per-family / per-statistic gates, derived from basis x statistic.
   do_q_ui     <- ("quantile" %in% basis) && want_ui
   do_q_t2     <- ("quantile" %in% basis) && want_t2
@@ -1136,8 +1146,31 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
   first_signal_holm  <- first_sig(significant_holm)
   first_signal_calib <- first_sig(significant_calib)
 
+  # ---- Chen et al. (2026) rule: marginal (1 - alpha) interval of each raw gamma ----
+  marginal_ci <- NULL
+  if (want_mci) {
+    r_g <- dim(gamma_samples)[3]
+    lo <- apply(gamma_samples, c(2, 3), stats::quantile, probs = alpha / 2, names = FALSE)
+    hi <- apply(gamma_samples, c(2, 3), stats::quantile, probs = 1 - alpha / 2, names = FALSE)
+    lo <- matrix(lo, m, r_g); hi <- matrix(hi, m, r_g)
+    sig <- (lo > 0) | (hi < 0)
+    obs <- t(vapply(seq_len(r_g), h_to_obs, numeric(2)))
+    tab <- data.frame(
+      q = rep(seq_len(m), times = r_g), tau = rep(taus, times = r_g),
+      h_col = rep(seq_len(r_g), each = m),
+      obs_start = rep(obs[, 1], each = m), obs_end = rep(obs[, 2], each = m),
+      lower = as.vector(lo), upper = as.vector(hi), significant = as.vector(sig)
+    )
+    marginal_ci <- list(lower = lo, upper = hi, significant = sig, table = tab,
+                        significant_h_col = which(colSums(sig) > 0),
+                        level = 1 - alpha)
+  }
+
   list(
     detected_blocks = detected_blocks,
+    # Chen et al. (2026) marginal-interval rule (statistic = "marginal_ci"; else NULL):
+    # lower/upper/significant are m x r matrices over (quantile level, H column).
+    marginal_ci = marginal_ci,
     # Nested, fully-symmetric results: tests[[basis]] carries $z (studentized),
     # $z_white (whitened), $cellstat (whitened z^2 = cell-level Hotelling), and
     # $ui / $hotelling_t2 (each: stat, pvalue, adjp_holm/bonf/bh, c_calib, sig_*),

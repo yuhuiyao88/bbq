@@ -4,7 +4,15 @@
 \alias{score_loss}
 \title{Exact unconstrained score-likelihood loss for quantile regression}
 \usage{
-score_loss(y_val, qhat, taus, Z_val)
+score_loss(
+  y_val,
+  qhat,
+  taus,
+  Z_val,
+  xi_lag = NULL,
+  phi = NULL,
+  Q_identity = FALSE
+)
 }
 \arguments{
 \item{y_val}{Numeric vector of validation responses.}
@@ -15,6 +23,14 @@ score_loss(y_val, qhat, taus, Z_val)
 
 \item{Z_val}{Design matrix of the evaluation fold (n x (p + r)), the same
 \code{[1 | X | H]} layout used in the Stan score.}
+
+\item{xi_lag, phi}{AR(1) error (\code{getModel(ar1 = TRUE)}): \code{xi_lag} is the
+n x m matrix of lags \eqn{\xi_{q,t-1} = y_{t-1} - \eta_{q,t-1}} (previous day of the
+full series, 0 for the first day) and \code{phi} the fitted \eqn{\phi_q}. The score
+is then evaluated at \eqn{\varepsilon_{q,t} = y_t - \eta_{q,t} - \phi_q \xi_{q,t-1}}
+and Eq. (6) gains its autoregressor term (Eqs. 7-11). \code{NULL}: i.i.d. errors.}
+
+\item{Q_identity}{Use the identity matrix for \eqn{Q}, as in \code{getModel}.}
 }
 \value{
 Scalar loss (negative held-out score log-likelihood), or NA if the

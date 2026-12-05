@@ -67,7 +67,13 @@ getModel(
   iq_em_lp_tol = 0.01,
   iq_em_warm_jitter = c(0.01, 0.02, 0.05),
   iq_em_estep = c("closed", "draws"),
-  iq_em_inner_iter = NULL
+  iq_em_inner_iter = NULL,
+  ar1 = FALSE,
+  lambda_phi2_a = 1,
+  lambda_phi2_b = 0.05,
+  Q_identity = FALSE,
+  prior_phi = c("adaptive_lasso", "uniform"),
+  ar1_prev = NULL
 )
 }
 \arguments{
@@ -131,7 +137,8 @@ prior on the warm-up period with discount \code{a0 = 1/w} (Ibrahim and Chen
 \item{beta_sd}{Positive scalar prior std dev for \code{betaX} coefficients under
 \code{prior_beta = "normal"} (default 1.0).}
 
-\item{lambda_nc}{Positive scalar weight for the non-crossing penalty (larger is stricter).}
+\item{lambda_nc}{Non-negative scalar weight for the non-crossing penalty (larger is
+stricter; 0 = no NC penalty).}
 
 \item{lambda_iq2}{\code{NULL} (default) or a non-negative scalar, the \strong{squared}
 interquantile (IQ) shrinkage weight \eqn{\lambda_{iq}^2}. The penalty applied to the
@@ -366,6 +373,41 @@ iteration, one EM update, repeat (each call continues from the previous solution
 but rstan restarts the L-BFGS memory). Tested in the ar_ext5 smoke test
 (2026-09-04); the E-step then evaluates the Laplace approximation at a point that
 is not the mode, so the trace should be read with that in mind.}
+
+\item{ar1}{Logical. \code{FALSE} (default): i.i.d. errors. \code{TRUE}: the error follows
+the AR(1) model of Eq. (1), \eqn{\xi_{q,t} = \phi_q \xi_{q,t-1} + \varepsilon_{q,t}} with
+\eqn{\xi_{q,t} = y_t - \eta_{q,t}}, \eqn{\xi_{q,0} = 0}, and the score of Eq. (13) is
+evaluated at \eqn{\varepsilon_{q,t}}. Each quantile level has its own coefficient
+\eqn{\phi_q = 2/(1 + e^{-\varphi_q}) - 1} (Jones 1980), with the prior set by
+\code{prior_phi}. The NC penalty is then applied to the conditional quantile
+\eqn{Q_{\tau_q}(t) = \eta_{q,t} + \phi_q \xi_{q,t-1}}.}
+
+\item{lambda_phi2_a, lambda_phi2_b}{Shape and rate of the Gamma hyperprior on
+\eqn{\lambda_{\varphi,q}^2} (\code{prior_phi = "adaptive_lasso"}); the defaults 1 and
+0.05 follow Aghamohammadi and Bahmani (2024, Sec. 2.2).}
+
+\item{Q_identity}{Logical. \code{FALSE} (default): the quantile kernel of Eq. (9),
+\eqn{Q_{ab} = \min(\tau_a, \tau_b) - \tau_a \tau_b}. \code{TRUE}: \eqn{Q} is the
+\eqn{m \times m} identity matrix. Together with \code{ar1}, \code{lambda_nc = 0} and
+\code{lambda_iq2 = 0} (no NC and no IQ penalty) this gives settings comparable to
+Chen et al. (2026).}
+
+\item{prior_phi}{Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}:
+\code{"adaptive_lasso"} (default), the adaptive LASSO hierarchy of Leng, Tran and Nott
+(2014) with one rate per quantile level, \eqn{\varphi_q | \omega_q^2 \sim N(0, \omega_q^2)},
+\eqn{\omega_q^2 | \lambda_{\varphi,q} \sim Exp(\lambda_{\varphi,q}^2/2)},
+\eqn{\lambda_{\varphi,q}^2 \sim Gamma(a, b)} (\eqn{\omega_q^2} integrated out, giving a
+Laplace prior with rate \eqn{\lambda_{\varphi,q}}); or \code{"uniform"},
+\eqn{\phi_q \sim} Uniform(-1, 1) on \eqn{\phi_q} itself, as in Chen et al. (2026): a
+constant density, so the MAP of \eqn{\phi_q} is the maximizer over \eqn{(-1, 1)}.}
+
+\item{ar1_prev}{\code{NULL} (default) or, for a fit to rows that are not consecutive days
+(the cross-validation folds of \code{\link{cv_copss_grid}}), a list giving for each
+fitted row the PREVIOUS day of the full series: \code{y} (response), \code{H} and
+\code{X} (design rows), \code{offset}, and \code{first} (\code{TRUE} when the row is
+the first day, so \eqn{\xi_{q,0} = 0}). With \code{ar1 = TRUE} the lag
+\eqn{\xi_{q,t-1} = y_{t-1} - \eta_{q,t-1}} is then built from the previous day, not
+from the previous fitted row. Ignored when \code{ar1 = FALSE}.}
 }
 \value{
 A list with components:
@@ -417,7 +459,7 @@ coefficients.
     Penalizes differences between adjacent quantile coefficients for gamma and beta slopes
     using data-driven adaptive weights from pilot quantile regression estimates:
     \eqn{\text{pen}_{\text{IQ}} = \sum_{q=2}^m \sum_j w_{q,j} |\theta_{q,j} - \theta_{q-1,j}|}
-    where \eqn{w_{q,j} = (|\tilde{\theta}_{q,j} - \tilde{\theta}_{q-1,j}| + \epsilon_w)^{-1}}
+    where \eqn{w_{q,j} = 1 / \max(|\tilde{\theta}_{q,j} - \tilde{\theta}_{q-1,j}|, \epsilon_w)}
     and \eqn{\tilde{\theta}} are pilot estimates from separate quantile regressions
     (Jiang, Wang, & Bondell 2013).
     Weights are applied separately to gamma and beta slopes.

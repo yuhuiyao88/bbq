@@ -218,21 +218,49 @@
   # ---- l*: score likelihood ----
   Z <- cbind(X_design, H)
   pr <- ncol(Z)
-  R_i <- y_eff - ETA                                 # n x m residuals
+  R_i <- y_eff - ETA                                 # n x m residuals xi_{q,t}
+  phi <- rep(0, m); lp_phi <- 0
+  XI_lag <- rbind(0, (y_eff - ETA)[-n, , drop = FALSE])      # xi_{q,t-1}, xi_{q,0} = 0
+  if (isTRUE(as.integer(sd$has_prev) == 1L)) {               # previous day from the full series
+    yp <- as.numeric(sd$y_prev)
+    if (logf) yp <- log(yp + 0.5 * as.numeric(sd$jittering))
+    ETA_p <- cbind(rep(1, n), if (px > 0) sd$X_prev else NULL) %*% t(beta) + as.numeric(sd$off_prev)
+    if (r > 0) ETA_p <- ETA_p + sd$H_prev %*% t(gamma)
+    XI_lag <- (yp - ETA_p) * (1 - as.numeric(sd$is_first))
+  }
+  if (isTRUE(as.integer(sd$ar1) == 1L)) {
+    vp <- gv("varphi", m)
+    phi <- 2 / (1 + exp(-vp)) - 1                            # Jones (1980)
+    R_i <- R_i - sweep(XI_lag, 2, phi, "*")                  # epsilon_{q,t} = xi_{q,t} - phi_q xi_{q,t-1}
+    if (isTRUE(as.integer(sd$phi_adaptive) == 1L)) {         # adaptive LASSO, one rate per q
+      lp2 <- gv("lambda_phi2", m)
+      lp_phi <- sum(dgamma(lp2, shape = sd$lambda_phi2_a, rate = sd$lambda_phi2_b, log = TRUE) -
+                    log(2 / sqrt(lp2)) - abs(vp) * sqrt(lp2))  # Laplace(0, 1 / lambda_{phi,q})
+    }                                                        # uniform on phi_q: constant
+  }
   z <- pmin(pmax(-R_i / as.numeric(sd$base_scale), -20), 20)   # matrix first: pmin/pmax keep dims of arg 1
   PSI <- sweep(-plogis(z), 2, tau, "+")              # tau_q - inv_logit(z)
   S <- crossprod(Z, PSI)                             # pr x m
   Gs <- crossprod(Z) / n + diag(1e-8, pr)
   L_Gs <- t(chol(Gs))
-  Qk <- outer(tau, tau, pmin) - outer(tau, tau)
+  Qk <- if (isTRUE(as.integer(sd$Q_identity) == 1L)) diag(m) else outer(tau, tau, pmin) - outer(tau, tau)
   L_Q <- t(chol(Qk))
   A <- forwardsolve(L_Gs, S)                         # pr x m
   B <- forwardsolve(L_Q, t(A))                       # m x pr
   ll <- -0.5 * sum(B^2) / n
+  if (isTRUE(as.integer(sd$ar1) == 1L)) {             # autoregressor row of v_t (partitioned inverse)
+    XL <- XI_lag                                     # xi_{q,t-1}
+    Cf <-backsolve(t(L_Gs), forwardsolve(L_Gs, crossprod(Z, XL) / n))
+    Er <- XL - Z %*% Cf
+    d <- colSums(Er * PSI)
+    Kphi <- Qk * crossprod(Er) / n + diag(1e-8, m)
+    ll <- ll - 0.5 * sum(forwardsolve(t(chol(Kphi)), d)^2) / n
+  }
 
-  # ---- P_NC ----
+  # ---- P_NC, Eq. (14), on Q_{tau_q}(t) = eta_{q,t} + phi_q xi_{q,t-1} ----
   dtau <- diff(tau)
-  DF <- sweep(ETA[, 2:m, drop = FALSE] - ETA[, 1:(m - 1L), drop = FALSE], 2, dtau, "/")
+  QT <- ETA + sweep(XI_lag, 2, phi, "*")
+  DF <- sweep(QT[, 2:m, drop = FALSE] - QT[, 1:(m - 1L), drop = FALSE], 2, dtau, "/")
   pen_nc <- as.numeric(sd$lambda_nc) * sum(pmax(0, -DF)) / (n * (m - 1L))
 
   # ---- P_IQ, Eq. (15): exact |d| ----
@@ -330,9 +358,9 @@
   jac <- 0
   if (logf) jac <- if (jit) -sum(log(y + u)) else -sum(log(y))
 
-  total <- ll - pen_nc - pen_iq + lp_gamma + lp_eta0 + jac
+  total <- ll - pen_nc - pen_iq + lp_gamma + lp_eta0 + lp_phi + jac
   list(total = total, loglik = ll, pen_nc = pen_nc, pen_iq = pen_iq,
-       lp_gamma = lp_gamma, lp_eta0 = lp_eta0, jacobian = jac)
+       lp_gamma = lp_gamma, lp_eta0 = lp_eta0, lp_phi = lp_phi, jacobian = jac)
 }
 
 .bbq_iq_draws <- function(res) {
@@ -376,7 +404,7 @@
 #'     Penalizes differences between adjacent quantile coefficients for gamma and beta slopes
 #'     using data-driven adaptive weights from pilot quantile regression estimates:
 #'     \eqn{\text{pen}_{\text{IQ}} = \sum_{q=2}^m \sum_j w_{q,j} |\theta_{q,j} - \theta_{q-1,j}|}
-#'     where \eqn{w_{q,j} = (|\tilde{\theta}_{q,j} - \tilde{\theta}_{q-1,j}| + \epsilon_w)^{-1}}
+#'     where \eqn{w_{q,j} = 1 / \max(|\tilde{\theta}_{q,j} - \tilde{\theta}_{q-1,j}|, \epsilon_w)}
 #'     and \eqn{\tilde{\theta}} are pilot estimates from separate quantile regressions
 #'     (Jiang, Wang, & Bondell 2013).
 #'     Weights are applied separately to gamma and beta slopes.
@@ -436,7 +464,8 @@
 #'   \code{beta0[q] ~ Normal(beta0_loc[q], beta0_scale[q])}.
 #' @param beta_sd Positive scalar prior std dev for \code{betaX} coefficients under
 #'   \code{prior_beta = "normal"} (default 1.0).
-#' @param lambda_nc Positive scalar weight for the non-crossing penalty (larger is stricter).
+#' @param lambda_nc Non-negative scalar weight for the non-crossing penalty (larger is
+#'   stricter; 0 = no NC penalty).
 #' @param lambda_iq2 \code{NULL} (default) or a non-negative scalar, the \strong{squared}
 #'   interquantile (IQ) shrinkage weight \eqn{\lambda_{iq}^2}. The penalty applied to the
 #'   target is \eqn{\sqrt{\lambda_{iq}^2}\sum_q |\gamma_q - \gamma_{q-1}|}, i.e. the
@@ -590,6 +619,36 @@
 #'     \item "map": Estimators are MAP; posterior draws from Laplacian approximation.
 #'   }
 #' @param laplace_n_samples Number of samples for Laplacian approximation (when fit_method = "map").
+#' @param ar1 Logical. \code{FALSE} (default): i.i.d. errors. \code{TRUE}: the error follows
+#'   the AR(1) model of Eq. (1), \eqn{\xi_{q,t} = \phi_q \xi_{q,t-1} + \varepsilon_{q,t}} with
+#'   \eqn{\xi_{q,t} = y_t - \eta_{q,t}}, \eqn{\xi_{q,0} = 0}, and the score of Eq. (13) is
+#'   evaluated at \eqn{\varepsilon_{q,t}}. Each quantile level has its own coefficient
+#'   \eqn{\phi_q = 2/(1 + e^{-\varphi_q}) - 1} (Jones 1980), with the prior set by
+#'   \code{prior_phi}. The NC penalty is then applied to the conditional quantile
+#'   \eqn{Q_{\tau_q}(t) = \eta_{q,t} + \phi_q \xi_{q,t-1}}.
+#' @param prior_phi Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}:
+#'   \code{"adaptive_lasso"} (default), the adaptive LASSO hierarchy of Leng, Tran and Nott
+#'   (2014) with one rate per quantile level, \eqn{\varphi_q | \omega_q^2 \sim N(0, \omega_q^2)},
+#'   \eqn{\omega_q^2 | \lambda_{\varphi,q} \sim Exp(\lambda_{\varphi,q}^2/2)},
+#'   \eqn{\lambda_{\varphi,q}^2 \sim Gamma(a, b)} (\eqn{\omega_q^2} integrated out, giving a
+#'   Laplace prior with rate \eqn{\lambda_{\varphi,q}}); or \code{"uniform"},
+#'   \eqn{\phi_q \sim} Uniform(-1, 1) on \eqn{\phi_q} itself, as in Chen et al. (2026): a
+#'   constant density, so the MAP of \eqn{\phi_q} is the maximizer over \eqn{(-1, 1)}.
+#' @param lambda_phi2_a,lambda_phi2_b Shape and rate of the Gamma hyperprior on
+#'   \eqn{\lambda_{\varphi,q}^2} (\code{prior_phi = "adaptive_lasso"}); the defaults 1 and
+#'   0.05 follow Aghamohammadi and Bahmani (2024, Sec. 2.2).
+#' @param ar1_prev \code{NULL} (default) or, for a fit to rows that are not consecutive days
+#'   (the cross-validation folds of \code{\link{cv_copss_grid}}), a list giving for each
+#'   fitted row the PREVIOUS day of the full series: \code{y} (response), \code{H} and
+#'   \code{X} (design rows), \code{offset}, and \code{first} (\code{TRUE} when the row is
+#'   the first day, so \eqn{\xi_{q,0} = 0}). With \code{ar1 = TRUE} the lag
+#'   \eqn{\xi_{q,t-1} = y_{t-1} - \eta_{q,t-1}} is then built from the previous day, not
+#'   from the previous fitted row. Ignored when \code{ar1 = FALSE}.
+#' @param Q_identity Logical. \code{FALSE} (default): the quantile kernel of Eq. (9),
+#'   \eqn{Q_{ab} = \min(\tau_a, \tau_b) - \tau_a \tau_b}. \code{TRUE}: \eqn{Q} is the
+#'   \eqn{m \times m} identity matrix. Together with \code{ar1}, \code{lambda_nc = 0} and
+#'   \code{lambda_iq2 = 0} (no NC and no IQ penalty) this gives settings comparable to
+#'   Chen et al. (2026).
 #' @param prior_beta Prior type for \code{betaX}: \code{"normal"}, \code{"lasso"},
 #'   \code{"spike_slab"}, \code{"group_lasso"}, \code{"het_group_lasso"}, or
 #'   \code{"adaptive_lasso"}. The intercept \code{beta0} always retains its own
@@ -727,7 +786,12 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
                         iq_em_lp_tol = 1e-2,
                         iq_em_warm_jitter = c(0.01, 0.02, 0.05),
                         iq_em_estep = c("closed", "draws"),
-                        iq_em_inner_iter = NULL) {
+                        iq_em_inner_iter = NULL,
+                        ar1 = FALSE,
+                        lambda_phi2_a = 1, lambda_phi2_b = 0.05,
+                        Q_identity = FALSE,
+                        prior_phi = c("adaptive_lasso", "uniform"),
+                        ar1_prev = NULL) {
 
   if (isTRUE(adaptive_iq) && identical(match.arg(fit_method), "map") && !isTRUE(map_hessian)) {
     stop("adaptive_iq = TRUE with fit_method = \"map\" needs the Laplace draws: set map_hessian = TRUE.")
@@ -737,7 +801,11 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
   iq_em_estep  <- match.arg(iq_em_estep)
   fit_method   <- match.arg(fit_method)
   map_init     <- match.arg(map_init)
+  prior_phi    <- match.arg(prior_phi)
 
+  if (!is.numeric(lambda_nc) || length(lambda_nc) != 1L || is.na(lambda_nc) || lambda_nc < 0) {
+    stop("lambda_nc must be a single non-negative scalar (0 = no NC penalty).")
+  }
   if (!is.null(lambda_iq2) && (!is.numeric(lambda_iq2) || length(lambda_iq2) != 1L ||
       is.na(lambda_iq2) || lambda_iq2 < 0)) {
     stop("lambda_iq2 must be NULL or a single non-negative scalar (it is lambda^2, not lambda).")
@@ -880,14 +948,41 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       int<lower=0> p_slope;
       matrix[m-1, r] w_iq_gamma;
       matrix[m-1, p_slope] w_iq_beta;
+
+      // AR(1) error, Eq. (1): xi_{q,t} = phi_q xi_{q,t-1} + epsilon_{q,t},
+      // phi_q = 2 / (1 + exp(-varphi_q)) - 1 (Jones 1980)
+      int<lower=0, upper=1> ar1;
+      int<lower=0, upper=1> phi_adaptive;   // 1 = adaptive LASSO on varphi_q; 0 = uniform (no prior term)
+      real<lower=0> lambda_phi2_a;
+      real<lower=0> lambda_phi2_b;
+
+      // 1 = Q is the m x m identity matrix; 0 = quantile kernel of Eq. (9)
+      int<lower=0, upper=1> Q_identity;
+
+      // AR(1) lag taken from outside the fitted rows (cross-validation folds, whose rows
+      // are not consecutive days): for row i, the previous day's response, design and
+      // offset in the full series; is_first[i] = 1 when that day does not exist
+      // (xi_{q,0} = 0). has_prev = 0: the previous row of the fitted series is used.
+      int<lower=0, upper=1> has_prev;
+      vector[n * has_prev] y_prev;
+      matrix[n * has_prev, px] X_prev;
+      matrix[n * has_prev, r] H_prev;
+      vector[n * has_prev] off_prev;
+      array[n * has_prev] int<lower=0, upper=1> is_first;
   }
 
   transformed data {
-      // Quantile kernel Q[a,b] = min(tau_a, tau_b) - tau_a * tau_b
+      // previous-day response on the modelling scale (log scale when log_flag = 1;
+      // the jitter is replaced by its prior mean 0.5, as on the R side)
+      vector[n * has_prev] y_prev_eff = y_prev;
+      if (has_prev == 1 && log_flag == 1) y_prev_eff = log(y_prev + 0.5 * jittering);
+
+      // Quantile kernel Q[a,b] = min(tau_a, tau_b) - tau_a * tau_b, or the identity
       matrix[m, m] Q;
       for (a in 1:m)
         for (b in 1:m)
-          Q[a, b] = fmin(tau_q[a], tau_q[b]) - tau_q[a] * tau_q[b];
+          Q[a, b] = (Q_identity == 1) ? (a == b ? 1.0 : 0.0)
+                                      : fmin(tau_q[a], tau_q[b]) - tau_q[a] * tau_q[b];
 
       // Combined X design with explicit intercept
       int p = px + 1;
@@ -975,6 +1070,11 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
 
       // jitter variable (only when jittering = 1)
       vector<lower=1e-12, upper = 1>[n * jittering] u;
+
+      // AR(1) error: unconstrained parameters varphi_q (one per quantile level) and,
+      // for the adaptive LASSO, one rate lambda_{phi,q}^2 per quantile level
+      vector[m * ar1] varphi;
+      vector<lower=0>[m * ar1 * phi_adaptive] lambda_phi2;
   }
 
   transformed parameters {
@@ -1002,12 +1102,30 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
 
       vector[m-1] dtau;
       for (q in 1:(m-1)) dtau[q] = tau_q[q+1] - tau_q[q];
+
+      // AR(1) coefficients phi_q in (-1, 1) (Jones 1980); 0 without the AR(1) error
+      vector[m] phi = rep_vector(0, m);
+      if (ar1 == 1)
+        for (q in 1:m) phi[q] = 2 / (1 + exp(-varphi[q])) - 1;
   }
 
   model {
 
       // jitter prior
       u ~ beta(1, 1);
+
+      // AR(1) prior. Adaptive LASSO in the Park & Casella (2008) form:
+      // varphi_q | omega_q^2 ~ N(0, omega_q^2), omega_q^2 | lambda_{phi,q} ~ Exp(lambda_{phi,q}^2 / 2),
+      // lambda_{phi,q}^2 ~ Gamma(a, b); omega_q^2 integrated out -> Laplace with rate lambda_{phi,q}.
+      // Uniform: phi_q ~ Uniform(-1, 1) on phi_q itself (Chen et al. 2026). Its density is
+      // constant on (-1, 1), so it adds nothing to the target, and the MAP of phi_q is the
+      // maximizer over (-1, 1); varphi_q is only the device that keeps phi_q inside (-1, 1).
+      if (ar1 == 1 && phi_adaptive == 1) {
+        for (q in 1:m) {
+          lambda_phi2[q] ~ gamma(lambda_phi2_a, lambda_phi2_b);
+          target += double_exponential_lpdf(varphi[q] | 0, inv_sqrt(lambda_phi2[q]));
+        }
+      }
 
       // beta0 prior (per-quantile intercept; informative warm-up-window prior)
       beta0 ~ normal(beta0_loc, beta0_scale);
@@ -1090,19 +1208,36 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       {
         if ((p + r) > 0) {
           matrix[pr, m] S;
+          // AR(1): lagged errors xi_{q,t-1} (the autoregressor row of v_t) and psi_{q,t}
+          matrix[n * ar1, m] XL;
+          matrix[n * ar1, m] PSI;
 
           for (q in 1:m) {
             vector[pr] s_q = rep_vector(0.0, pr);
+            real xi_prev = 0;                  // xi_{q,0} = 0
             for (i in 1:n) {
               real xb = dot_product(to_vector(row(X_design, i)), to_vector(beta[q]));
               real hb = (r > 0) ? dot_product(to_vector(row(H, i)), to_vector(gamma[q])) : 0;
 
               real eta = xb + hb + eta_offset[i];
-              real r_i = y_eff[i] - eta;
+              // Eq. (1): xi_{q,t} = y_t - eta_{q,t}; Eq. (13) scores epsilon_{q,t} = xi_{q,t} - phi_q xi_{q,t-1}
+              real xi = y_eff[i] - eta;
+              if (has_prev == 1) {             // previous day from the full series
+                if (is_first[i] == 1) {
+                  xi_prev = 0;
+                } else {
+                  real xb_p = beta[q, 1] + ((px > 0) ? dot_product(to_vector(row(X_prev, i)), to_vector(betaX[q])) : 0);
+                  real hb_p = (r > 0) ? dot_product(to_vector(row(H_prev, i)), to_vector(gamma[q])) : 0;
+                  xi_prev = y_prev_eff[i] - (xb_p + hb_p + off_prev[i]);
+                }
+              }
+              real r_i = xi - phi[q] * xi_prev;
 
               real z  = fmin(20, fmax(-20, -r_i / smooth_T));
               real Ilt = inv_logit(z);
               real psi = tau_q[q] - Ilt;
+              if (ar1 == 1) { XL[i, q] = xi_prev; PSI[i, q] = psi; }
+              xi_prev = xi;
 
               s_q[1:p]      += to_vector(row(X_design, i)) * psi;
               if (r > 0) s_q[(p+1):pr] += to_vector(row(H, i)) * psi;
@@ -1115,6 +1250,21 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
           matrix[m, pr] B = mdivide_left_tri_low(L_Q, A');
 
           target += -0.5 * dot_self(to_vector(B)) / n;
+
+          // AR(1): v_{q,t} = (1, x_t', h_t', xi_{q,t-1})'. The (a,b) block of W^{-1} is
+          // Q_ab (1/T) sum_t v_{a,t} v_{b,t}'. By the partitioned inverse, the score likelihood
+          // splits exactly into the term above plus d' (Q o R)^{-1} d / (2T), where
+          // e_q = xi_{q,t-1} - Z G^{-1} g_q (g_q = Z' xi_{q,t-1} / T), d_q = sum_t e_{q,t} psi_{q,t},
+          // and R_ab = (1/T) sum_t e_{a,t} e_{b,t}.
+          if (ar1 == 1) {
+            matrix[pr, m] Gq = (Z' * XL) / n;
+            matrix[pr, m] Cf = mdivide_right_tri_low(mdivide_left_tri_low(L_Gs, Gq)', L_Gs)';
+            matrix[n, m] Er = XL - Z * Cf;
+            vector[m] d = columns_dot_product(Er, PSI)';
+            matrix[m, m] Kphi = Q .* (crossprod(Er) / n);
+            for (k in 1:m) Kphi[k, k] = Kphi[k, k] + 1e-8;
+            target += -0.5 * dot_self(mdivide_left_tri_low(cholesky_decompose(Kphi), d)) / n;
+          }
         }
       }
 
@@ -1216,21 +1366,35 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         }
       }
 
-      // ---- Non-crossing penalty ----
+      // ---- Non-crossing penalty, Eq. (14), on the conditional quantile ----
+      // Q_{tau_q}(t) = eta_{q,t} + phi_q xi_{q,t-1}, xi_{q,0} = 0 (= eta_{q,t} without AR(1))
       {
         real pen = 0;
+        vector[m] xi_lag = rep_vector(0, m);
 
         for (i in 1:n) {
           vector[m] eta_row;
+          vector[m] Q_row;
           for (q in 1:m) {
             real xb = dot_product(to_vector(row(X_design, i)), to_vector(beta[q]));
             real hb = (r > 0) ? dot_product(to_vector(row(H, i)), to_vector(gamma[q])) : 0;
             eta_row[q] = xb + hb + eta_offset[i];
+            if (has_prev == 1) {                 // previous day from the full series
+              if (is_first[i] == 1) {
+                xi_lag[q] = 0;
+              } else {
+                real xb_p = beta[q, 1] + ((px > 0) ? dot_product(to_vector(row(X_prev, i)), to_vector(betaX[q])) : 0);
+                real hb_p = (r > 0) ? dot_product(to_vector(row(H_prev, i)), to_vector(gamma[q])) : 0;
+                xi_lag[q] = y_prev_eff[i] - (xb_p + hb_p + off_prev[i]);
+              }
+            }
+            Q_row[q] = eta_row[q] + phi[q] * xi_lag[q];
           }
+          xi_lag = y_eff[i] - eta_row;
 
           // Non-crossing penalty: penalize negative derivatives
           for (q in 1:(m-1)) {
-            real dfdtau = (eta_row[q + 1] - eta_row[q]) / dtau[q];
+            real dfdtau = (Q_row[q + 1] - Q_row[q]) / dtau[q];
             pen += fmax(0, -dfdtau);
           }
         }
@@ -1487,7 +1651,20 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     slab_pi_b = slab_pi_b,
     p_slope = as.integer(p_slope),
     w_iq_gamma = if (r > 0) w_iq_gamma else matrix(0, m - 1L, 0L),
-    w_iq_beta  = if (p_slope > 0) w_iq_beta else matrix(0, m - 1L, 0L)
+    w_iq_beta  = if (p_slope > 0) w_iq_beta else matrix(0, m - 1L, 0L),
+    ar1 = as.integer(isTRUE(ar1)),
+    phi_adaptive = as.integer(identical(prior_phi, "adaptive_lasso")),
+    lambda_phi2_a = lambda_phi2_a, lambda_phi2_b = lambda_phi2_b,
+    Q_identity = as.integer(isTRUE(Q_identity)),
+    has_prev = as.integer(!is.null(ar1_prev)),
+    y_prev   = if (is.null(ar1_prev)) numeric(0) else as.numeric(ar1_prev$y),
+    X_prev   = if (is.null(ar1_prev)) matrix(0, 0, px) else
+                 matrix(if (px > 0) as.matrix(ar1_prev$X) else numeric(0), n, px),
+    H_prev   = if (is.null(ar1_prev)) matrix(0, 0, r) else
+                 matrix(if (r > 0) as.matrix(ar1_prev$H) else numeric(0), n, r),
+    off_prev = if (is.null(ar1_prev)) numeric(0) else
+                 (if (is.null(ar1_prev$offset)) rep(0, n) else as.numeric(ar1_prev$offset)),
+    is_first = if (is.null(ar1_prev)) integer(0) else as.integer(ar1_prev$first)
   )
 
   # Prior-center initialization for MAP optimization: start beta0 at its prior
@@ -1516,7 +1693,10 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     pi_slab_beta = as.array(rep(0.5, n_pib)), pi_slab = as.array(rep(0.5, n_pi)),
     omega_beta_group = as.array(rep(1, n_ob)),
     omega_group = as.array(rep(1, n_og)),
-    u = as.array(rep(0.5, n_u))
+    u = as.array(rep(0.5, n_u)),
+    varphi = as.array(rep(0, m * as.integer(isTRUE(ar1)))),
+    lambda_phi2 = as.array(rep(1, m * as.integer(isTRUE(ar1)) *
+                                  as.integer(identical(prior_phi, "adaptive_lasso"))))
   )
 
   # Pilot-based initialization (map_init = "pilot"): marginal LASSO quantile
@@ -1632,6 +1812,27 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         eta <- eta + H %*% t(gm)
       }
       eta <- eta + offset
+      # With the AR(1) error, the tau_q-quantile of y_t is the conditional quantile
+      # Q_{tau_q}(t) = eta_{q,t} + phi_q xi_{q,t-1}, xi_{q,0} = 0 (Eq. 1), not eta_{q,t}.
+      if (isTRUE(ar1)) {
+        vp <- par_vec[sprintf("varphi[%d]", seq_len(m))]
+        if (all(is.finite(vp))) {
+          xi_lag <- rbind(0, (y_model - eta)[-n, , drop = FALSE])
+          if (!is.null(ar1_prev)) {            # previous day from the full series
+            b0 <- par_vec[sprintf("beta0[%d]", seq_len(m))]
+            eta_p <- matrix(rep(b0, each = n), n, m)
+            if (px > 0) eta_p <- eta_p + as.matrix(ar1_prev$X) %*%
+              t(matrix(par_vec[grep("^betaX\\[", names(par_vec))], nrow = m))
+            if (r > 0) eta_p <- eta_p + as.matrix(ar1_prev$H) %*%
+              t(matrix(par_vec[grep("^gamma\\[", names(par_vec))], nrow = m))
+            off_p <- if (is.null(ar1_prev$offset)) 0 else as.numeric(ar1_prev$offset)
+            yp <- as.numeric(ar1_prev$y)
+            if (log_flag == 1) yp <- log(yp + if (jittering == 1) 0.5 else 0)
+            xi_lag <- (yp - eta_p - off_p) * (1 - as.numeric(ar1_prev$first))
+          }
+          eta <- eta + sweep(xi_lag, 2, 2 / (1 + exp(-vp)) - 1, "*")
+        }
+      }
       cov_hat <- colMeans(y_model < eta)
       names(cov_hat) <- paste0("tau=", taus)
       tol_cov <- pmax(0.10, 4 * sqrt(taus * (1 - taus) / n))
@@ -1711,6 +1912,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
 
     # --- Try proper Hessian-based Laplace approximation ---
     laplace_ok <- FALSE
+    phi_draws <- NULL
     eta_mean <- NULL; eta_cov <- NULL; eta_names <- NULL
     beta_array <- NULL
     gamma_array <- NULL
@@ -1724,7 +1926,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
 
         # lambda_lasso2, lambda_beta2, local rates, omega_* (<lower=0>): log
         # (0.6.8: no sigma2_* latents remain; the LASSO-type priors are marginal)
-        for (pat in c("^lambda_lasso2\\[", "^lambda_beta2\\[", "^lambda2_beta_local\\[", "^lambda2_gamma_local\\[", "^omega_group", "^omega_beta_group")) {
+        for (pat in c("^lambda_phi2\\[", "^lambda_lasso2\\[", "^lambda_beta2\\[", "^lambda2_beta_local\\[", "^lambda2_gamma_local\\[", "^omega_group", "^omega_beta_group")) {
           idx_tmp <- grep(pat, raw_par_names)
           if (length(idx_tmp) > 0) theta_unc_full[idx_tmp] <- log(pmax(par_map[idx_tmp], 1e-10))
         }
@@ -1806,9 +2008,29 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
                            max(gamma_parsed$row), max(gamma_parsed$col), n_samples)
         } else NULL
 
+        # AR(1) coefficients: Laplace draws of (varphi_1, ..., varphi_m) JOINTLY with the
+        # eta draws above, as the conditional Gaussian of varphi given each eta draw under
+        # the same Laplace covariance (the eta draws themselves are unchanged), mapped to
+        # phi_q = 2 / (1 + exp(-varphi_q)) - 1 (Jones 1980). n_samples x m matrix.
+        vp_idx <- grep("^varphi\\[", raw_par_names)
+        phi_draws <- if (length(vp_idx) >= 1L) {
+          S_ve <- as.matrix(Sigma_full[vp_idx, eta_param_idx, drop = FALSE])
+          S_vv <- as.matrix(Sigma_full[vp_idx, vp_idx, drop = FALSE])
+          Bc   <- S_ve %*% MASS::ginv(Sigma_pd)
+          dev  <- sweep(samples_unc, 2, theta_unc_sub, "-")
+          mu_c <- sweep(dev %*% t(Bc), 2, theta_unc_full[vp_idx], "+")
+          S_c  <- S_vv - Bc %*% t(S_ve)
+          S_c  <- (S_c + t(S_c)) / 2
+          ev <- eigen(S_c, symmetric = TRUE)
+          L_c <- ev$vectors %*% diag(sqrt(pmax(ev$values, 0)), length(vp_idx))
+          z_vp <- matrix(rnorm(n_samples * length(vp_idx)), n_samples)
+          vp <- mu_c + z_vp %*% t(L_c)
+          2 / (1 + exp(-vp)) - 1
+        } else NULL
+
         list(beta = beta_arr, gamma = gamma_arr,
              eta_mean = theta_unc_full[eta_param_idx], eta_cov = Sigma_pd,
-             eta_names = raw_par_names[eta_param_idx])
+             eta_names = raw_par_names[eta_param_idx], phi = phi_draws)
 
       }, error = function(e) {
         stop("Hessian-based Laplace approximation failed: ", conditionMessage(e),
@@ -1819,6 +2041,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         beta_array <- laplace_result$beta
         gamma_array <- laplace_result$gamma
         eta_mean <- laplace_result$eta_mean; eta_cov <- laplace_result$eta_cov; eta_names <- laplace_result$eta_names
+        phi_draws <- laplace_result$phi
         laplace_ok <- TRUE
       }
     }
@@ -1827,7 +2050,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       stop("Hessian-based Laplace approximation produced no draws (no Hessian or no ",
            "eta parameters); fit with map_hessian = TRUE.", call. = FALSE)
     list(mu = NULL, beta = beta_array, gamma = gamma_array,
-         eta_mean = eta_mean, eta_cov = eta_cov, eta_names = eta_names)
+         eta_mean = eta_mean, eta_cov = eta_cov, eta_names = eta_names,
+         phi = phi_draws)
   }
 
   # ------------------------------------------------------------------

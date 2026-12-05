@@ -14,7 +14,8 @@ cv_copss_grid(
   base_args = list(),
   loss = c("score", "pinball"),
   seed = 123,
-  verbose = TRUE
+  verbose = TRUE,
+  ar1_lag = c("previous_fold_row", "previous_day")
 )
 }
 \arguments{
@@ -39,6 +40,13 @@ are always computed and returned; \code{loss} decides which one fills
 \item{seed}{Random seed.}
 
 \item{verbose}{Print progress.}
+
+\item{ar1_lag}{With \code{ar1 = TRUE} in \code{base_args}: how the lag
+\eqn{\xi_{q,t-1}} is formed in the odd/even folds. \code{"previous_fold_row"}
+(default): the previous row of the same fold (two days earlier), so each fold uses
+its own data only and no held-out response enters a training fit.
+\code{"previous_day"}: the previous day of the full series (a held-out day), in both
+the training fit (\code{getModel(ar1_prev = )}) and the validation score.}
 }
 \value{
 data.frame with grid and CV losses (\code{train_loss}, \code{val_loss},

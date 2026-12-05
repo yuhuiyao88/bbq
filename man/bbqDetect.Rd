@@ -10,7 +10,8 @@ bbqDetect(
   w,
   y = fit$y,
   FAP0 = 0.05,
-  signal_position = c("score", "first", "last", "middle", "max_deviation", "pinball")
+  signal_position = c("score", "first", "last", "middle", "max_deviation", "pinball"),
+  statistic = "ui"
 )
 }
 \arguments{
@@ -29,6 +30,11 @@ bbqDetect(
 \code{"middle"}, \code{"max_deviation"} or \code{"pinball"}; see
 \code{\link{detectChangepoints_gamma}}. It does not change which blocks or
 cells are flagged.}
+
+\item{statistic}{\code{"ui"} (default): the block UI rule of Section 3.
+\code{c("ui", "marginal_ci")} also returns, in \code{$marginal_ci}, the rule of
+Chen et al. (2026): each \eqn{\gamma_{q,j}} is flagged when its central
+\eqn{1 - FAP_0} posterior interval excludes 0.}
 }
 \value{
 The \code{detectChangepoints_gamma} result. The OOC blocks are

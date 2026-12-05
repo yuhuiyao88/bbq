@@ -107,18 +107,13 @@ in the IQ shrinkage weights (default 1e-6).}
 \item{c_sigma}{Positive scalar scaling factor for the base scale (default 1.0).}
 
 \item{base_scale}{Optional positive scalar smoothing bandwidth. Defaults to the
-Fernandes, Guerre & Horta (2021) rule-of-thumb
-\code{1.06 * s * length(y)^(-1/5)} of manuscript Eq. (12), with
-\code{s = min(RMSE_0, IQR_0/1.38898)}, \code{RMSE_0 = sqrt(sum(e^2)/(length(y) - 1))} and
-\code{IQR_0} the interquartile range of the median residuals \code{e = y - median(y)}
-(the median (tau = 0.5) regression residuals when \code{X} is given), fitted on the ordinary
-predictors [intercept | X] only (the change-point design H is excluded); this is now
-only the fallback when the pilot fit below fails or quantreg is missing. By default
-(for \code{ar1 = TRUE} and \code{FALSE} alike), \code{s} is computed from the
-residuals of the standard median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
+rule-of-thumb \code{1.06 * s * length(y)^(-1/5)} with
+\code{s = min(RMSE_0, IQR_0/1.38898)}, where \code{RMSE_0} (divisor: number of
+residuals minus 1) and \code{IQR_0} are computed from the residuals of the standard
+median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
 \eqn{v_t = (1, x_t^\top, h_t^\top)^\top} and \eqn{y_{t-1}}, \eqn{t = 2, \ldots, T}
-(Fernandes, Guerre & Horta 2021, p. 347: the residuals of the standard median
-regression), with the same \code{1.06 * s * length(y)^(-1/5)}. Used
+(Fernandes, Guerre & Horta 2021, p. 347), the same for \code{ar1 = TRUE} and
+\code{FALSE}. Used
 as the smoothing temperature \code{smooth_T = base_scale}; it does NOT set
 \code{beta0_scale}.}
 

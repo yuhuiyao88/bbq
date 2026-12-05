@@ -438,18 +438,13 @@
 #'   in the IQ shrinkage weights (default 1e-6).
 #' @param c_sigma Positive scalar scaling factor for the base scale (default 1.0).
 #' @param base_scale Optional positive scalar smoothing bandwidth. Defaults to the
-#'   Fernandes, Guerre & Horta (2021) rule-of-thumb
-#'   \code{1.06 * s * length(y)^(-1/5)} of manuscript Eq. (12), with
-#'   \code{s = min(RMSE_0, IQR_0/1.38898)}, \code{RMSE_0 = sqrt(sum(e^2)/(length(y) - 1))} and
-#'   \code{IQR_0} the interquartile range of the median residuals \code{e = y - median(y)}
-#'   (the median (tau = 0.5) regression residuals when \code{X} is given), fitted on the ordinary
-#'   predictors [intercept | X] only (the change-point design H is excluded); this is now
-#'   only the fallback when the pilot fit below fails or quantreg is missing. By default
-#'   (for \code{ar1 = TRUE} and \code{FALSE} alike), \code{s} is computed from the
-#'   residuals of the standard median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
+#'   rule-of-thumb \code{1.06 * s * length(y)^(-1/5)} with
+#'   \code{s = min(RMSE_0, IQR_0/1.38898)}, where \code{RMSE_0} (divisor: number of
+#'   residuals minus 1) and \code{IQR_0} are computed from the residuals of the standard
+#'   median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
 #'   \eqn{v_t = (1, x_t^\top, h_t^\top)^\top} and \eqn{y_{t-1}}, \eqn{t = 2, \ldots, T}
-#'   (Fernandes, Guerre & Horta 2021, p. 347: the residuals of the standard median
-#'   regression), with the same \code{1.06 * s * length(y)^(-1/5)}. Used
+#'   (Fernandes, Guerre & Horta 2021, p. 347), the same for \code{ar1 = TRUE} and
+#'   \code{FALSE}. Used
 #'   as the smoothing temperature \code{smooth_T = base_scale}; it does NOT set
 #'   \code{beta0_scale}.
 #' @param beta0_loc Prior location for the per-quantile intercept \code{beta0};
@@ -1509,50 +1504,21 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     y_model <- y
   }
 
-  # Smoothing bandwidth (manuscript Eq. 12; Fernandes, Guerre & Horta 2021):
+  # Smoothing bandwidth (Fernandes, Guerre & Horta 2021, p. 347: s from the residuals
+  # of the standard median regression), the same for ar1 = TRUE and FALSE:
   #   base_scale = 1.06 * s * n^(-1/5),  s = min(RMSE_0, IQR_0 / 1.38898),
-  #   RMSE_0 = sqrt(sum((y_t - Q_2(y))^2) / (n - 1)),  IQR_0 = Q_3(y) - Q_1(y),
-  # computed on the median (tau = 0.5) residuals y_t - Q_2(y); with X these are the
-  # median regression residuals. Since 2026-12-05 the default is the first block below
-  # (pilot median regression on v_t and y_{t-1}, same for ar1 = TRUE and FALSE); the
-  # [intercept | X] pilot without H is only its fallback. Overridable via the base_scale
-  # argument.
-  if (is.null(base_scale) && requireNamespace("quantreg", quietly = TRUE)) {
-    # Fernandes, Guerre & Horta (2021, p. 347): s from the residuals of the standard
-    # median regression: median regression of y_t on v_t = (1, x_t', h_t')' and y_{t-1},
-    # t = 2..n; s from its residuals. The same bandwidth for ar1 = TRUE and FALSE.
+  #   RMSE_0 = sqrt(sum(e_t^2) / (n - 2)),  IQR_0 = Q_3(e) - Q_1(e),
+  # e_t the residuals of the median (tau = 0.5) regression of y_t on
+  # v_t = (1, x_t', h_t')' and y_{t-1}, t = 2..n. Overridable via the base_scale argument.
+  if (is.null(base_scale)) {
     n_y <- length(y_model)
     V_med <- cbind(1, if (px > 0) X else NULL, if (r > 0) H else NULL)
-    fit_med <- try(suppressWarnings(quantreg::rq(
-      y_model[-1] ~ V_med[-1, , drop = FALSE] + y_model[-n_y] - 1, tau = 0.5)), silent = TRUE)
-    if (inherits(fit_med, "try-error")) {
-      warning("Bandwidth: the pilot median regression failed (",
-              conditionMessage(attr(fit_med, "condition")),
-              "); using the Eq. (12) bandwidth from y instead.", call. = FALSE)
-    } else {
-      med_resid <- as.numeric(stats::residuals(fit_med))
-      rmse0 <- sqrt(sum(med_resid^2) / (length(med_resid) - 1))
-      s_disp <- min(rmse0, stats::IQR(med_resid) / 1.38898)
-      base_scale <- max(1e-8, 1.06 * s_disp * n_y^(-1 / 5))
-    }
-  }
-  if (is.null(base_scale)) {
-    if (!is.null(X) && ncol(as.matrix(X)) > 0 &&
-        requireNamespace("quantreg", quietly = TRUE)) {
-      Xd_med <- cbind(1, as.matrix(X))
-      fit_med <- try(suppressWarnings(
-        quantreg::rq(y_model ~ Xd_med - 1, tau = 0.5, method = "fn")), silent = TRUE)
-      med_resid <- if (inherits(fit_med, "try-error")) {
-        y_model - as.numeric(stats::quantile(y_model, 0.5))
-      } else {
-        y_model - as.numeric(Xd_med %*% as.numeric(stats::coef(fit_med)))
-      }
-    } else {
-      med_resid <- y_model - as.numeric(stats::quantile(y_model, 0.5))
-    }
+    fit_med <- suppressWarnings(quantreg::rq(
+      y_model[-1] ~ V_med[-1, , drop = FALSE] + y_model[-n_y] - 1, tau = 0.5))
+    med_resid <- as.numeric(stats::residuals(fit_med))
     rmse0 <- sqrt(sum(med_resid^2) / (length(med_resid) - 1))
     s_disp <- min(rmse0, stats::IQR(med_resid) / 1.38898)
-    base_scale <- max(1e-8, 1.06 * s_disp * length(y)^(-1 / 5))
+    base_scale <- max(1e-8, 1.06 * s_disp * n_y^(-1 / 5))
   }
 
   # beta0 prior location: defaults to the per-quantile empirical level of the

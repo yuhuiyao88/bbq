@@ -443,9 +443,10 @@
 #'   \code{s = min(RMSE_0, IQR_0/1.38898)}, \code{RMSE_0 = sqrt(sum(e^2)/(length(y) - 1))} and
 #'   \code{IQR_0} the interquartile range of the median residuals \code{e = y - median(y)}
 #'   (the median (tau = 0.5) regression residuals when \code{X} is given), fitted on the ordinary
-#'   predictors [intercept | X] only (the change-point design H is excluded). With
-#'   \code{ar1 = TRUE}, \code{s} is instead computed from the residuals of the standard
-#'   median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
+#'   predictors [intercept | X] only (the change-point design H is excluded); this is now
+#'   only the fallback when the pilot fit below fails or quantreg is missing. By default
+#'   (for \code{ar1 = TRUE} and \code{FALSE} alike), \code{s} is computed from the
+#'   residuals of the standard median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
 #'   \eqn{v_t = (1, x_t^\top, h_t^\top)^\top} and \eqn{y_{t-1}}, \eqn{t = 2, \ldots, T}
 #'   (Fernandes, Guerre & Horta 2021, p. 347: the residuals of the standard median
 #'   regression), with the same \code{1.06 * s * length(y)^(-1/5)}. Used
@@ -1512,20 +1513,20 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
   #   base_scale = 1.06 * s * n^(-1/5),  s = min(RMSE_0, IQR_0 / 1.38898),
   #   RMSE_0 = sqrt(sum((y_t - Q_2(y))^2) / (n - 1)),  IQR_0 = Q_3(y) - Q_1(y),
   # computed on the median (tau = 0.5) residuals y_t - Q_2(y); with X these are the
-  # median regression residuals. The pilot median fit uses only the
-  # ordinary predictors [intercept | X]; the change-point design H is excluded so the
-  # shift structure being detected cannot absorb the residual scale. Overridable via
-  # the base_scale argument.
-  if (is.null(base_scale) && isTRUE(ar1) && requireNamespace("quantreg", quietly = TRUE)) {
-    # AR(1) error (Fernandes, Guerre & Horta 2021, p. 347: s from the residuals of the
-    # standard median regression of the model): median regression of y_t on
-    # v_t = (1, x_t', h_t')' and y_{t-1}, t = 2..n; s from its residuals.
+  # median regression residuals. Since 2026-12-05 the default is the first block below
+  # (pilot median regression on v_t and y_{t-1}, same for ar1 = TRUE and FALSE); the
+  # [intercept | X] pilot without H is only its fallback. Overridable via the base_scale
+  # argument.
+  if (is.null(base_scale) && requireNamespace("quantreg", quietly = TRUE)) {
+    # Fernandes, Guerre & Horta (2021, p. 347): s from the residuals of the standard
+    # median regression: median regression of y_t on v_t = (1, x_t', h_t')' and y_{t-1},
+    # t = 2..n; s from its residuals. The same bandwidth for ar1 = TRUE and FALSE.
     n_y <- length(y_model)
     V_med <- cbind(1, if (px > 0) X else NULL, if (r > 0) H else NULL)
     fit_med <- try(suppressWarnings(quantreg::rq(
       y_model[-1] ~ V_med[-1, , drop = FALSE] + y_model[-n_y] - 1, tau = 0.5)), silent = TRUE)
     if (inherits(fit_med, "try-error")) {
-      warning("AR(1) bandwidth: the pilot median regression failed (",
+      warning("Bandwidth: the pilot median regression failed (",
               conditionMessage(attr(fit_med, "condition")),
               "); using the Eq. (12) bandwidth from y instead.", call. = FALSE)
     } else {

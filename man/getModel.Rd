@@ -112,9 +112,10 @@ Fernandes, Guerre & Horta (2021) rule-of-thumb
 \code{s = min(RMSE_0, IQR_0/1.38898)}, \code{RMSE_0 = sqrt(sum(e^2)/(length(y) - 1))} and
 \code{IQR_0} the interquartile range of the median residuals \code{e = y - median(y)}
 (the median (tau = 0.5) regression residuals when \code{X} is given), fitted on the ordinary
-predictors [intercept | X] only (the change-point design H is excluded). With
-\code{ar1 = TRUE}, \code{s} is instead computed from the residuals of the standard
-median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
+predictors [intercept | X] only (the change-point design H is excluded); this is now
+only the fallback when the pilot fit below fails or quantreg is missing. By default
+(for \code{ar1 = TRUE} and \code{FALSE} alike), \code{s} is computed from the
+residuals of the standard median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
 \eqn{v_t = (1, x_t^\top, h_t^\top)^\top} and \eqn{y_{t-1}}, \eqn{t = 2, \ldots, T}
 (Fernandes, Guerre & Horta 2021, p. 347: the residuals of the standard median
 regression), with the same \code{1.06 * s * length(y)^(-1/5)}. Used

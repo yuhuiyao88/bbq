@@ -67,7 +67,8 @@ bbqTune(
   lambda_phi2_b = 0.05,
   Q_identity = FALSE,
   prior_phi = c("adaptive_lasso", "uniform"),
-  ar1_lag = c("previous_fold_row", "previous_day")
+  ar1_lag = c("previous_fold_row", "previous_day"),
+  cv_Q_identity = NULL
 )
 }
 \arguments{
@@ -130,6 +131,13 @@ values from the grid; the others are held at the values given here.}
 \item{prior_phi}{Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}: \code{"adaptive_lasso"}
 (default; Leng, Tran and Nott 2014, one rate per quantile level) or \code{"uniform"}
 (\eqn{\phi_q \sim} Uniform(-1, 1), as in Chen et al. 2026).}
+
+\item{ar1_lag}{How the AR(1) lag is formed in the cross-validation folds; passed to
+\code{\link{cv_copss_grid}} (\code{"previous_fold_row"}, the default, or \code{"previous_day"}).}
+
+\item{cv_Q_identity}{Logical or \code{NULL} (default): the \eqn{Q} used to score the
+held-out NUSL in the cross-validation; \code{NULL} = the fit's \code{Q_identity}. See
+\code{\link{cv_copss_grid}}.}
 }
 \value{
 The \code{cv_copss_grid} data frame sorted by validation loss (row 1

@@ -78,7 +78,8 @@ bbq(
   warmup = 500,
   control = list(adapt_delta = 0.99),
   ar1_prev = NULL,
-  ar1_lag = c("previous_fold_row", "previous_day")
+  ar1_lag = c("previous_fold_row", "previous_day"),
+  cv_Q_identity = NULL
 )
 }
 \arguments{
@@ -169,9 +170,12 @@ only to \code{fit_method = "mcmc"} or \code{"map_mcmc"}.}
 \item{ar1_prev}{Passed to \code{\link{getModel}} (default \code{NULL}: the fitted
 series is consecutive days).}
 
-\item{ar1_lag}{Passed to \code{\link{cv_copss_grid}}: how the AR(1) lag is formed in
-the cross-validation folds (\code{"previous_fold_row"}, the default, or
-\code{"previous_day"}).}
+\item{ar1_lag}{How the AR(1) lag is formed in the cross-validation folds; passed to
+\code{\link{cv_copss_grid}} (\code{"previous_fold_row"}, the default, or \code{"previous_day"}).}
+
+\item{cv_Q_identity}{Logical or \code{NULL} (default): the \eqn{Q} used to score the
+held-out NUSL in the cross-validation; \code{NULL} = the fit's \code{Q_identity}. See
+\code{\link{cv_copss_grid}}.}
 }
 \value{
 A list with \code{cv} (the tuning table), \code{fit}, \code{detection},

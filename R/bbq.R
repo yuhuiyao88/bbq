@@ -96,6 +96,11 @@ bbqDesign <- function(n, l, w, pattern = c("sustained", "isolated")) {
 #'   \code{pattern}); \code{lambda_iq2} (\code{lambda_iq^2}); \code{prior_gamma}
 #'   (\code{prior}); and the tuning-fit settings that \code{\link{cv_copss_grid}} fixes
 #'   (\code{fit_method = "map"}, \code{map_hessian}, \code{laplace_n_samples}).
+#' @param ar1_lag How the AR(1) lag is formed in the cross-validation folds; passed to
+#'   \code{\link{cv_copss_grid}} (\code{"previous_fold_row"}, the default, or \code{"previous_day"}).
+#' @param cv_Q_identity Logical or \code{NULL} (default): the \eqn{Q} used to score the
+#'   held-out NUSL in the cross-validation; \code{NULL} = the fit's \code{Q_identity}. See
+#'   \code{\link{cv_copss_grid}}.
 #' @return The \code{cv_copss_grid} data frame sorted by validation loss (row 1
 #'   is the selected configuration), with a \code{lambda_iq} column added and
 #'   attributes \code{prior}, \code{shrinkage_arg}, \code{pattern}, \code{l}, \code{w},
@@ -125,7 +130,7 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
                     iq_em_estep = c("closed", "draws"), iq_em_inner_iter = NULL,
                     ar1 = FALSE, lambda_phi2_a = 1, lambda_phi2_b = 0.05,
                     Q_identity = FALSE, prior_phi = c("adaptive_lasso", "uniform"),
-                    ar1_lag = c("previous_fold_row", "previous_day")) {
+                    ar1_lag = c("previous_fold_row", "previous_day"), cv_Q_identity = NULL) {
   prior <- match.arg(prior)
   pattern <- match.arg(pattern)
   iq_em_step <- match.arg(iq_em_step)
@@ -165,7 +170,7 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
   cv <- cv_copss_grid(y, .bbq_tau_levels, H = H, X = X, w = w, grid = grid,
                       base_args = c(list(prior_gamma = prior), fixed),
                       loss = "score", seed = seed, verbose = verbose,
-                      ar1_lag = match.arg(ar1_lag))
+                      ar1_lag = match.arg(ar1_lag), cv_Q_identity = cv_Q_identity)
   map_par <- attr(cv, "map_par")
   cv$lambda_iq <- sqrt(cv$lambda_iq2)
   attr(cv, "map_par") <- map_par
@@ -379,7 +384,8 @@ bbq <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "g
                 prior_phi = c("adaptive_lasso", "uniform"),
                 fit_method = c("map", "mcmc", "map_mcmc"), map_hessian = TRUE, chains = 1,
                 iter = 1500, warmup = 500, control = list(adapt_delta = 0.99),
-                ar1_prev = NULL, ar1_lag = c("previous_fold_row", "previous_day")) {
+                ar1_prev = NULL, ar1_lag = c("previous_fold_row", "previous_day"),
+                cv_Q_identity = NULL) {
   prior <- match.arg(prior)
   pattern <- match.arg(pattern)
   signal_position <- match.arg(signal_position)
@@ -413,7 +419,8 @@ bbq <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "g
                 iq_em_lp_tol = iq_em_lp_tol, iq_em_warm_jitter = iq_em_warm_jitter,
                 iq_em_estep = iq_em_estep, iq_em_inner_iter = iq_em_inner_iter, ar1 = ar1,
                 lambda_phi2_a = lambda_phi2_a, lambda_phi2_b = lambda_phi2_b,
-                Q_identity = Q_identity, prior_phi = prior_phi, ar1_lag = ar1_lag)
+                Q_identity = Q_identity, prior_phi = prior_phi, ar1_lag = ar1_lag,
+                cv_Q_identity = cv_Q_identity)
   hp <- attr(cv, "shrinkage_arg")
   best <- cv[1, ]
   # the CV winner replaces the tuned hyperparameter

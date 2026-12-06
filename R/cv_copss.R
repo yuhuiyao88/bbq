@@ -160,6 +160,10 @@ score_loss <- function(y_val, qhat, taus, Z_val, xi_lag = NULL, phi = NULL,
 #'   \code{"previous_day"}: the previous day of the full series (a held-out day), in both
 #'   the training fit (\code{getModel(ar1_prev = )}) and the validation score.
 #'
+#' @param cv_Q_identity Logical or \code{NULL} (default). The \eqn{Q} used to score the
+#'   held-out NUSL (Eq. 18): \code{NULL} uses the fit's \code{Q_identity}; \code{FALSE}
+#'   scores with the quantile kernel of Eq. (9) and \code{TRUE} with the identity, whatever
+#'   \eqn{Q} the fold fits used. Only affects the validation score, not the fits.
 #' @return data.frame with grid and CV losses (\code{train_loss}, \code{val_loss},
 #'   \code{train_score}, \code{val_score}, \code{train_pinball}, \code{val_pinball}), plus \code{lambda_iq2_fit}, the mean over folds of the
 #'   \eqn{\lambda_{iq}^2} each row's EM settled on (NA when the EM is off), which a
@@ -182,7 +186,8 @@ cv_copss_grid <- function(y, taus, H, X = NULL, w, grid,
                               loss = c("score", "pinball"),
                               seed = 123,
                               verbose = TRUE,
-                              ar1_lag = c("previous_fold_row", "previous_day")) {
+                              ar1_lag = c("previous_fold_row", "previous_day"),
+                              cv_Q_identity = NULL) {
 
   loss <- match.arg(loss)
   ar1_lag <- match.arg(ar1_lag)
@@ -343,7 +348,8 @@ cv_copss_grid <- function(y, taus, H, X = NULL, w, grid,
                           Z_tr = cbind(X_tr_design, H_tr),
                           Z_val = cbind(X_val, H_val),
                           xi_tr = xi_tr, xi_val = xi_val, phi = phi_hat,
-                          Q_identity = isTRUE(full_args[["Q_identity"]]))
+                          Q_identity = if (is.null(cv_Q_identity)) isTRUE(full_args[["Q_identity"]])
+                                       else isTRUE(cv_Q_identity))
     res$lambda_iq2 <- if (!is.null(fit$iq_em) && isTRUE(fit$iq_em$adaptive))
       fit$iq_em$lambda_iq2 else NA_real_
     res$map_par <- par                      # fold MAP parameters, for cv_winner_init()

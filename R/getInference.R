@@ -605,15 +605,17 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'   - "last": Last observation in the block
 #'   - "middle": Middle observation in the block
 #'   - "max_deviation": Observation with maximum deviation from the predictive median (fitted eta at tau = 0.5)
-#'   - "score" (default): Observation that splits the block to minimise the negative unrestricted
-#'     score likelihood of the manuscript's Eq. (6), evaluated on the block alone with an
-#'     intercept plus a step at the candidate. Writing S1 and S2 for the quantile-score sums
-#'     over the pre- and post-candidate segments, of sizes n1 and n2, and Q for the quantile
-#'     kernel matrix with Q[a,b] = min(tau_a, tau_b) - tau_a * tau_b, the criterion is
-#'     0.5 * (t(S1) %*% solve(Q) %*% S1 / n1 + t(S2) %*% solve(Q) %*% S2 / n2).
-#'     This is the criterion \code{cv_copss} selects on, so localisation and tuning agree.
+#'   - "score" (default): manuscript Sec. 3.4, Eq. (25). For each candidate cp in the block
+#'     (both segments non-empty), the split conditional quantile is the pre-block (t < cp) or
+#'     block (t >= cp) fitted level plus phi_hat_q * xi_hat_{q,t-1} (xi_hat = y - eta_hat from the
+#'     MAP fit; phi_hat = 0 when ar1 = FALSE), the score is tau_q - 1{y_t < Q_hat(t)}, and the
+#'     criterion is Eq. (11) on the block with v_t replaced by the two segment indicators:
+#'     0.5 * (t(S1) %*% solve(Q) %*% S1 / T1 + t(S2) %*% solve(Q) %*% S2 / T2), plus, with
+#'     ar1 = TRUE, the autoregressor term S_xi' (Q o G_xi)^{-1} S_xi / (2 l) with xi_hat centred
+#'     within its segment. Q is the kernel of Eq. (9) (the identity when the fit used
+#'     Q_identity = TRUE). Computed on the modelling scale (log scale when log_flag = 1).
 #'     A minimiser at the last observation of the block is reported at the block onset,
-#'     which flags a transition that may straddle adjacent blocks (manuscript Sec. 3.4).
+#'     which flags a transition that may straddle adjacent blocks.
 #'     Requires \code{y}; without it the onset is reported with one warning.
 #'   - "pinball": Observation that splits the block to minimize the equally weighted pinball
 #'     (check) loss between the pre-block and block fitted quantile vectors. NOTE: this is
@@ -1020,11 +1022,15 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
       return(block_obs[max_dev_idx])
 
     } else if (position_method == "score") {
-      # Refine the change time by minimising the negative unrestricted score likelihood
-      # (Eq. 6 of the manuscript) restricted to the block, with the design taken to be an
-      # intercept plus a step at the candidate. That design makes G block diagonal, so
-      # (Q kron G)^{-1} = Q^{-1} kron G^{-1} and the criterion separates into the two
-      # segment sums below. This is the criterion cv_copss selects on.
+      # Manuscript Sec. 3.4, Eq. (25): Eq. (11) on the block B_j with v_t replaced by the
+      # two segment indicators 1(t < cp), 1(t >= cp). Split conditional quantile
+      #   Q_hat(t) = eta_hat_pre + phi_hat_q xi_hat_{q,t-1}  (t_j <= t < cp)
+      #            = eta_hat_post + phi_hat_q xi_hat_{q,t-1} (cp <= t),
+      # xi_hat_{q,t-1} = y_{t-1} - eta_hat_{q,t-1} from the MAP fit (xi_hat_{q,0} = 0);
+      # score psi_hat = tau_q - 1{y_t - Q_hat(t) < 0} (Eq. 7). Criterion
+      #   0.5 [S1' Q^-1 S1 / T1 + S2' Q^-1 S2 / T2] + S_xi' W_xi S_xi / (2 l),
+      # the second term (autoregressor, Eqs. 7, 8, 10 on B_j with T replaced by l, xi
+      # centred within its segment) only with ar1 = TRUE. All on the modelling scale.
       qhat <- if (!is.null(eta_hat)) eta_hat
               else if (!is.null(eta_data)) apply(eta_data, c(2, 3), mean)
               else NULL
@@ -1034,33 +1040,62 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
       }
       if (obs_start < 2) return(obs_start)
       m_q <- length(tau_levels)
-      Qk  <- outer(tau_levels, tau_levels, function(a, b) pmin(a, b) - a * b)
-      Qi  <- tryCatch(solve(Qk), error = function(e) NULL)
+      sdat <- fit_result$stan_data
+      y_m <- as.numeric(y_data)
+      if (!is.null(sdat) && isTRUE(as.integer(sdat$log_flag) == 1L))
+        y_m <- log(y_m + if (isTRUE(as.integer(sdat$jittering) == 1L)) 0.5 else 0)
+      off <- if (!is.null(sdat$eta_offset)) as.numeric(sdat$eta_offset) else rep(0, length(y_m))
+      q_ident <- !is.null(sdat) && isTRUE(as.integer(sdat$Q_identity) == 1L)
+      Qk <- if (q_ident) diag(m_q) else outer(tau_levels, tau_levels, function(a, b) pmin(a, b) - a * b)
+      Qi <- tryCatch(solve(Qk), error = function(e) NULL)
       if (is.null(Qi)) {
         warning("quantile kernel matrix is singular; using 'first' instead")
         return(obs_start)
       }
+      is_ar <- !is.null(sdat) && isTRUE(as.integer(sdat$ar1) == 1L)
+      phi_hat <- rep(0, m_q)
+      if (is_ar) {
+        pv <- fit_result$map$par
+        phi_hat <- if (!is.null(pv)) {
+          vapply(seq_len(m_q), function(q) as.numeric(pv[[sprintf("phi[%d]", q)]]), numeric(1))
+        } else if (!is.null(fit_result$laplace_samples$phi)) {
+          apply(as.matrix(fit_result$laplace_samples$phi), 2, stats::median)
+        } else stop("score localisation with ar1 = TRUE needs the fitted phi")
+      }
       pre <- qhat[, obs_start - 1]; post <- qhat[, obs_start]
       block_obs <- obs_start:obs_end
-      yb <- y_data[block_obs]
+      l_b <- length(block_obs)
+      yb <- y_m[block_obs]; ob <- off[block_obs]
+      # xi_hat_{q,t-1} for t in the block (m x l_b), from the MAP fit
+      lag_t <- block_obs - 1L
+      xi_lag <- vapply(lag_t, function(s) if (s < 1) rep(0, m_q) else y_m[s] - (qhat[, s] + off[s]),
+                       numeric(m_q))
+      xi_lag <- matrix(xi_lag, nrow = m_q)
       best_c <- obs_start; best_L <- Inf
       for (cc in block_obs) {
         i1 <- block_obs < cc; i2 <- !i1
         n1 <- sum(i1); n2 <- sum(i2)
-        # both segments must be non-empty for the two-column design to have full rank
+        # both segments must be non-empty (T1, T2 >= 1)
         if (n1 == 0L || n2 == 0L) next
-        S1 <- vapply(seq_len(m_q), function(q)
-                sum(tau_levels[q] - (yb[i1] < pre[q])),  numeric(1))
-        S2 <- vapply(seq_len(m_q), function(q)
-                sum(tau_levels[q] - (yb[i2] < post[q])), numeric(1))
+        prof <- ifelse(matrix(i1, m_q, l_b, byrow = TRUE), pre, post)       # m x l_b
+        Qhat <- prof + matrix(ob, m_q, l_b, byrow = TRUE) + phi_hat * xi_lag
+        psi <- tau_levels - (matrix(yb, m_q, l_b, byrow = TRUE) - Qhat < 0)  # m x l_b
+        S1 <- rowSums(psi[, i1, drop = FALSE]); S2 <- rowSums(psi[, i2, drop = FALSE])
         L <- 0.5 * (drop(crossprod(S1, Qi %*% S1)) / n1 +
                     drop(crossprod(S2, Qi %*% S2)) / n2)
+        if (is_ar) {
+          xt <- xi_lag
+          xt[, i1] <- xi_lag[, i1, drop = FALSE] - rowMeans(xi_lag[, i1, drop = FALSE])
+          xt[, i2] <- xi_lag[, i2, drop = FALSE] - rowMeans(xi_lag[, i2, drop = FALSE])
+          S_xi <- rowSums(xt * psi)
+          K <- Qk * tcrossprod(xt) / l_b + diag(1e-8, m_q)     # W_xi^{-1}, same ridge as the fit
+          a_xi <- tryCatch(forwardsolve(t(chol(K)), S_xi), error = function(e) NULL)
+          if (!is.null(a_xi)) L <- L + 0.5 * sum(a_xi^2) / l_b
+        }
         if (L < best_L) { best_L <- L; best_c <- cc }
       }
-      # Manuscript Sec. 3.4: a minimiser at the block boundary is reported at the
-      # onset (the transition may straddle adjacent blocks). The onset itself is
-      # never a candidate (empty pre-segment), so the boundary case is the last
-      # observation of the block.
+      # Manuscript Sec. 3.4: a minimiser at the last observation of the block is
+      # reported at the onset (the transition may straddle adjacent blocks).
       if (best_c == obs_end) best_c <- obs_start
       return(best_c)
 

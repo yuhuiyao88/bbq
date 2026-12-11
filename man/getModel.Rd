@@ -15,6 +15,7 @@ getModel(
   eps_w = 1e-06,
   c_sigma = 1,
   base_scale = NULL,
+  bw_pilot = c("v_lag", "lag", "post_lasso"),
   beta0_loc = NULL,
   beta0_scale = NULL,
   beta_sd = 1,
@@ -116,6 +117,24 @@ median regression (\code{quantreg::rq}, tau = 0.5) of \eqn{y_t} on
 \code{FALSE}. Used
 as the smoothing temperature \code{smooth_T = base_scale}; it does NOT set
 \code{beta0_scale}.}
+
+\item{bw_pilot}{Regressors of the pilot median regression behind the default
+\code{base_scale} (ignored when \code{base_scale} is given): \code{"v_lag"}
+(default) regresses \eqn{y_t} on \eqn{v_t} and \eqn{y_{t-1}}; \code{"lag"} regresses
+\eqn{y_t} on an intercept and \eqn{y_{t-1}} only. With many candidate changepoints
+(r + 2 close to or above half the number of observations, e.g. small \code{l}, or the
+odd/even cross-validation folds), the \code{"v_lag"} median regression interpolates
+more than half of the observations, \code{IQR_0 = 0} and the bandwidth falls to its
+lower bound 1e-8; \code{"lag"} avoids this. \code{"post_lasso"} keeps the pilot
+unpenalized on a reduced design: a LASSO median regression
+(\code{quantreg::rq.fit.lasso}, tau = 0.5) of \eqn{y_t} on \eqn{v_t} and
+\eqn{y_{t-1}} (intercept and \eqn{y_{t-1}} unpenalized, slope penalty
+\code{sqrt(0.25 * (T - 1) * log(d))}, \code{d} the number of columns) selects the
+columns of \eqn{x_t} and \eqn{h_t} with nonzero coefficients, and the standard median
+regression (\code{quantreg::rq}) of \eqn{y_t} on the intercept, the selected columns
+and \eqn{y_{t-1}} gives the residuals. If either step fails or gives
+\code{IQR_0 = 0}, it falls back to \code{"lag"}. The pilot actually used is
+returned as \code{bw_pilot_used}.}
 
 \item{beta0_loc}{Prior location for the per-quantile intercept \code{beta0};
 \code{NULL} (default) or a length-\code{m} numeric vector on the modeling

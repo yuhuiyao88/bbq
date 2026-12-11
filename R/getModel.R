@@ -447,6 +447,23 @@
 #'   \code{FALSE}. Used
 #'   as the smoothing temperature \code{smooth_T = base_scale}; it does NOT set
 #'   \code{beta0_scale}.
+#' @param bw_pilot Regressors of the pilot median regression behind the default
+#'   \code{base_scale} (ignored when \code{base_scale} is given): \code{"v_lag"}
+#'   (default) regresses \eqn{y_t} on \eqn{v_t} and \eqn{y_{t-1}}; \code{"lag"} regresses
+#'   \eqn{y_t} on an intercept and \eqn{y_{t-1}} only. With many candidate changepoints
+#'   (r + 2 close to or above half the number of observations, e.g. small \code{l}, or the
+#'   odd/even cross-validation folds), the \code{"v_lag"} median regression interpolates
+#'   more than half of the observations, \code{IQR_0 = 0} and the bandwidth falls to its
+#'   lower bound 1e-8; \code{"lag"} avoids this. \code{"post_lasso"} keeps the pilot
+#'   unpenalized on a reduced design: a LASSO median regression
+#'   (\code{quantreg::rq.fit.lasso}, tau = 0.5) of \eqn{y_t} on \eqn{v_t} and
+#'   \eqn{y_{t-1}} (intercept and \eqn{y_{t-1}} unpenalized, slope penalty
+#'   \code{sqrt(0.25 * (T - 1) * log(d))}, \code{d} the number of columns) selects the
+#'   columns of \eqn{x_t} and \eqn{h_t} with nonzero coefficients, and the standard median
+#'   regression (\code{quantreg::rq}) of \eqn{y_t} on the intercept, the selected columns
+#'   and \eqn{y_{t-1}} gives the residuals. If either step fails or gives
+#'   \code{IQR_0 = 0}, it falls back to \code{"lag"}. The pilot actually used is
+#'   returned as \code{bw_pilot_used}.
 #' @param beta0_loc Prior location for the per-quantile intercept \code{beta0};
 #'   \code{NULL} (default) or a length-\code{m} numeric vector on the modeling
 #'   scale of \code{y}. When \code{NULL}, set to the empirical \code{taus}-quantiles
@@ -745,7 +762,8 @@
 
 getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
                         alpha = 0.75, eps_w = 1e-6, c_sigma = 1.0,
-                        base_scale = NULL, beta0_loc = NULL, beta0_scale = NULL,
+                        base_scale = NULL, bw_pilot = c("v_lag", "lag", "post_lasso"),
+                        beta0_loc = NULL, beta0_scale = NULL,
                         beta_sd = 1.0,
                         lambda_nc = 2,
                         lambda_iq2 = NULL,
@@ -1510,12 +1528,47 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
   #   RMSE_0 = sqrt(sum(e_t^2) / (n - 2)),  IQR_0 = Q_3(e) - Q_1(e),
   # e_t the residuals of the median (tau = 0.5) regression of y_t on
   # v_t = (1, x_t', h_t')' and y_{t-1}, t = 2..n. Overridable via the base_scale argument.
+  bw_pilot <- match.arg(bw_pilot)
+  bw_pilot_used <- NA_character_
   if (is.null(base_scale)) {
     n_y <- length(y_model)
-    V_med <- cbind(1, if (px > 0) X else NULL, if (r > 0) H else NULL)
-    fit_med <- suppressWarnings(quantreg::rq(
-      y_model[-1] ~ V_med[-1, , drop = FALSE] + y_model[-n_y] - 1, tau = 0.5))
-    med_resid <- as.numeric(stats::residuals(fit_med))
+    y_now <- y_model[-1]
+    y_lag <- y_model[-n_y]
+    # residuals of the standard median regression of y_t on [V | y_{t-1}], t = 2..n
+    med_resid_of <- function(V) as.numeric(stats::residuals(suppressWarnings(
+      quantreg::rq(y_now ~ V[-1, , drop = FALSE] + y_lag - 1, tau = 0.5))))
+    V_full <- cbind(1, if (px > 0) X else NULL, if (r > 0) H else NULL)
+    med_resid <- NULL
+    if (bw_pilot == "v_lag") {
+      # regressors v_t and y_{t-1}
+      med_resid <- med_resid_of(V_full)
+      bw_pilot_used <- "v_lag"
+    } else if (bw_pilot == "post_lasso") {
+      # step 1: LASSO median regression on [v_t | y_{t-1}], intercept and y_{t-1}
+      # unpenalized; step 2: standard median regression on the intercept, the
+      # selected columns of (x_t, h_t) and y_{t-1}. Fallback to "lag" on failure
+      # or IQR_0 = 0.
+      Z_bw <- cbind(V_full[-1, , drop = FALSE], y_lag)
+      d_bw <- ncol(Z_bw)
+      lam_bw <- sqrt(0.25 * (n_y - 1) * log(d_bw))
+      fit_bw <- try(suppressWarnings(quantreg::rq.fit.lasso(
+        Z_bw, y_now, tau = 0.5, lambda = c(0, rep(lam_bw, d_bw - 2L), 0))), silent = TRUE)
+      if (!inherits(fit_bw, "try-error")) {
+        cf_bw <- as.numeric(fit_bw$coefficients)
+        keep <- c(TRUE, abs(cf_bw[-c(1L, d_bw)]) > 1e-6)
+        e_bw <- try(med_resid_of(V_full[, keep, drop = FALSE]), silent = TRUE)
+        if (!inherits(e_bw, "try-error") && all(is.finite(e_bw)) &&
+            stats::IQR(e_bw) > 0) {
+          med_resid <- e_bw
+          bw_pilot_used <- "post_lasso"
+        }
+      }
+    }
+    if (is.null(med_resid)) {
+      # "lag" (or the post_lasso fallback): intercept and y_{t-1} only
+      med_resid <- med_resid_of(matrix(1, n_y, 1))
+      bw_pilot_used <- "lag"
+    }
     rmse0 <- sqrt(sum(med_resid^2) / (length(med_resid) - 1))
     s_disp <- min(rmse0, stats::IQR(med_resid) / 1.38898)
     base_scale <- max(1e-8, 1.06 * s_disp * n_y^(-1 / 5))
@@ -2359,6 +2412,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     map_init_used = if (fit_method == "map") map_init_used else NA_character_,
     laplace_samples = laplace_samples,
     stan_data = stan_data,
-    iq_em = iq_em
+    iq_em = iq_em,
+    bw_pilot_used = bw_pilot_used
   )
 }

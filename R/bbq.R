@@ -87,7 +87,7 @@ bbqDesign <- function(n, l, w, pattern = c("sustained", "isolated")) {
 #'   The prior-specific hyperparameter tuned by \code{shrinkage} (\code{spike_sd} for
 #'   the spike-type priors, \code{lambda_lasso2_b} for the LASSO-type priors) takes its
 #'   values from the grid; the others are held at the values given here.
-#' @param X,offset,alpha,eps_w,c_sigma,base_scale,beta0_loc,beta0_scale,beta_sd,adaptive_iq,iq_em_max_iter,iq_em_step,adaptive_beta,lambda_beta2_a,lambda_beta2_b,lambda_beta2_fixed,adaptive_gamma,lambda_lasso2_fixed,log_flag,jittering,map_init,map_init_values,map_tol_obj,map_tol_grad,map_tol_rel_grad,map_tol_param,map_tol_rel_obj,map_iter,map_history_size,prior_beta,beta_spike_sd,beta_slab_sd,beta_slab_pi_a,beta_slab_pi_b,iq_smooth,iq_em_lp_tol,iq_em_warm_jitter,iq_em_estep,iq_em_inner_iter
+#' @param X,offset,alpha,eps_w,c_sigma,base_scale,bw_pilot,beta0_loc,beta0_scale,beta_sd,adaptive_iq,iq_em_max_iter,iq_em_step,adaptive_beta,lambda_beta2_a,lambda_beta2_b,lambda_beta2_fixed,adaptive_gamma,lambda_lasso2_fixed,log_flag,jittering,map_init,map_init_values,map_tol_obj,map_tol_grad,map_tol_rel_grad,map_tol_param,map_tol_rel_obj,map_iter,map_history_size,prior_beta,beta_spike_sd,beta_slab_sd,beta_slab_pi_a,beta_slab_pi_b,iq_smooth,iq_em_lp_tol,iq_em_warm_jitter,iq_em_estep,iq_em_inner_iter
 #'   Passed unchanged to every \code{\link{getModel}} fit, with \code{getModel}'s
 #'   defaults; see \code{\link{getModel}} for each. Every \code{getModel} argument is
 #'   an argument here except those set from this function's own arguments:
@@ -112,7 +112,8 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
                     lambda_iq = c(0, 1, 10, 100, 1000), shrinkage = NULL,
                     lambda_nc = 50, seed = 1, verbose = FALSE,
                     X = NULL, offset = NULL, alpha = 0.75, eps_w = 1e-06, c_sigma = 1,
-                    base_scale = NULL, beta0_loc = NULL, beta0_scale = NULL, beta_sd = 1,
+                    base_scale = NULL, bw_pilot = c("v_lag", "lag", "post_lasso"), beta0_loc = NULL,
+                    beta0_scale = NULL, beta_sd = 1,
                     adaptive_iq = FALSE, iq_em_max_iter = 60,
                     iq_em_step = c("fixedpoint", "recursion"), adaptive_beta = TRUE,
                     lambda_beta2_a = 1, lambda_beta2_b = 0.05, lambda_beta2_fixed = 1,
@@ -138,6 +139,7 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
   prior_beta <- match.arg(prior_beta)
   iq_em_estep <- match.arg(iq_em_estep)
   prior_phi <- match.arg(prior_phi)
+  bw_pilot <- match.arg(bw_pilot)
   hp <- .bbq_shrinkage_arg(prior)
   if (is.null(shrinkage)) shrinkage <- .bbq_shrinkage_grid(prior)
   H <- bbqDesign(length(y), l, w, pattern)
@@ -148,7 +150,7 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
   # X argument; the tuned hyperparameter comes from the grid).
   fixed <- list(
     offset = offset, alpha = alpha, eps_w = eps_w, c_sigma = c_sigma,
-    base_scale = base_scale, beta0_loc = beta0_loc, beta0_scale = beta0_scale,
+    base_scale = base_scale, bw_pilot = bw_pilot, beta0_loc = beta0_loc, beta0_scale = beta0_scale,
     beta_sd = beta_sd, adaptive_iq = adaptive_iq, iq_em_max_iter = iq_em_max_iter,
     iq_em_step = iq_em_step, adaptive_beta = adaptive_beta,
     lambda_beta2_a = lambda_beta2_a, lambda_beta2_b = lambda_beta2_b,
@@ -222,7 +224,8 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
                    lambda_iq, shrinkage = NULL, lambda_nc = 50,
                    n_draws = 20000, seed = 1, verbose = FALSE,
                    X = NULL, offset = NULL, alpha = 0.75, eps_w = 1e-06, c_sigma = 1,
-                   base_scale = NULL, beta0_loc = NULL, beta0_scale = NULL, beta_sd = 1,
+                   base_scale = NULL, bw_pilot = c("v_lag", "lag", "post_lasso"), beta0_loc = NULL,
+                    beta0_scale = NULL, beta_sd = 1,
                    adaptive_iq = FALSE, iq_em_max_iter = 60,
                    iq_em_step = c("fixedpoint", "recursion"), adaptive_beta = TRUE,
                    lambda_beta2_a = 1, lambda_beta2_b = 0.05, lambda_beta2_fixed = 1,
@@ -250,6 +253,7 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
   prior_beta <- match.arg(prior_beta)
   iq_em_estep <- match.arg(iq_em_estep)
   prior_phi <- match.arg(prior_phi)
+  bw_pilot <- match.arg(bw_pilot)
   fit_method <- match.arg(fit_method)
   if (!is.null(shrinkage)) {
     hp <- .bbq_shrinkage_arg(prior)
@@ -265,7 +269,7 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
            lambda_nc = lambda_nc, lambda_iq2 = lambda_iq^2, prior_gamma = prior,
            laplace_n_samples = n_draws, seed = seed, verbose = verbose,
            X = X, offset = offset, alpha = alpha, eps_w = eps_w, c_sigma = c_sigma,
-           base_scale = base_scale, beta0_loc = beta0_loc, beta0_scale = beta0_scale,
+           base_scale = base_scale, bw_pilot = bw_pilot, beta0_loc = beta0_loc, beta0_scale = beta0_scale,
            beta_sd = beta_sd, adaptive_iq = adaptive_iq, iq_em_max_iter = iq_em_max_iter,
            iq_em_step = iq_em_step, adaptive_beta = adaptive_beta,
            lambda_beta2_a = lambda_beta2_a, lambda_beta2_b = lambda_beta2_b,
@@ -364,7 +368,8 @@ bbq <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "g
                                     "max_deviation", "pinball"),
                 statistic = "ui",
                 X = NULL, offset = NULL, alpha = 0.75, eps_w = 1e-06, c_sigma = 1,
-                base_scale = NULL, beta0_loc = NULL, beta0_scale = NULL, beta_sd = 1,
+                base_scale = NULL, bw_pilot = c("v_lag", "lag", "post_lasso"), beta0_loc = NULL,
+                    beta0_scale = NULL, beta_sd = 1,
                 adaptive_iq = FALSE, iq_em_max_iter = 60,
                 iq_em_step = c("fixedpoint", "recursion"), adaptive_beta = TRUE,
                 lambda_beta2_a = 1, lambda_beta2_b = 0.05, lambda_beta2_fixed = 1,
@@ -394,12 +399,13 @@ bbq <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "g
   prior_beta <- match.arg(prior_beta)
   iq_em_estep <- match.arg(iq_em_estep)
   prior_phi <- match.arg(prior_phi)
+  bw_pilot <- match.arg(bw_pilot)
   fit_method <- match.arg(fit_method)
   cv <- bbqTune(y = y, l = l, w = w, prior = prior, pattern = pattern,
                 lambda_iq = lambda_iq, shrinkage = shrinkage, lambda_nc = lambda_nc,
                 seed = seed, verbose = verbose,
                 X = X, offset = offset, alpha = alpha, eps_w = eps_w, c_sigma = c_sigma,
-                base_scale = base_scale, beta0_loc = beta0_loc, beta0_scale = beta0_scale,
+                base_scale = base_scale, bw_pilot = bw_pilot, beta0_loc = beta0_loc, beta0_scale = beta0_scale,
                 beta_sd = beta_sd, adaptive_iq = adaptive_iq,
                 iq_em_max_iter = iq_em_max_iter, iq_em_step = iq_em_step,
                 adaptive_beta = adaptive_beta, lambda_beta2_a = lambda_beta2_a,
@@ -429,7 +435,7 @@ bbq <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "g
                 lambda_iq = best$lambda_iq, shrinkage = NULL, lambda_nc = lambda_nc,
                 n_draws = n_draws, seed = seed, verbose = verbose,
                 X = X, offset = offset, alpha = alpha, eps_w = eps_w, c_sigma = c_sigma,
-                base_scale = base_scale, beta0_loc = beta0_loc, beta0_scale = beta0_scale,
+                base_scale = base_scale, bw_pilot = bw_pilot, beta0_loc = beta0_loc, beta0_scale = beta0_scale,
                 beta_sd = beta_sd, adaptive_iq = adaptive_iq,
                 iq_em_max_iter = iq_em_max_iter, iq_em_step = iq_em_step,
                 adaptive_beta = adaptive_beta, lambda_beta2_a = lambda_beta2_a,

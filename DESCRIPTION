@@ -1,7 +1,7 @@
 Package: bbq
 Type: Package
 Title: Bayesian Bi-Aspect Quantile Change-Point Detection
-Version: 0.1.4
+Version: 0.1.6
 Authors@R: c(
     person(
       "Yuhui", "Yao",

@@ -22,6 +22,7 @@ bbqTune(
   eps_w = 1e-06,
   c_sigma = 1,
   base_scale = NULL,
+  bw_pilot = c("v_lag", "lag", "post_lasso"),
   beta0_loc = NULL,
   beta0_scale = NULL,
   beta_sd = 1,
@@ -95,7 +96,7 @@ Section 4 grid for \code{prior} when \code{NULL}.}
 
 \item{verbose}{Print progress.}
 
-\item{X, offset, alpha, eps_w, c_sigma, base_scale, beta0_loc, beta0_scale, beta_sd, adaptive_iq, iq_em_max_iter, iq_em_step, adaptive_beta, lambda_beta2_a, lambda_beta2_b, lambda_beta2_fixed, adaptive_gamma, lambda_lasso2_fixed, log_flag, jittering, map_init, map_init_values, map_tol_obj, map_tol_grad, map_tol_rel_grad, map_tol_param, map_tol_rel_obj, map_iter, map_history_size, prior_beta, beta_spike_sd, beta_slab_sd, beta_slab_pi_a, beta_slab_pi_b, iq_smooth, iq_em_lp_tol, iq_em_warm_jitter, iq_em_estep, iq_em_inner_iter}{Passed unchanged to every \code{\link{getModel}} fit, with \code{getModel}'s
+\item{X, offset, alpha, eps_w, c_sigma, base_scale, bw_pilot, beta0_loc, beta0_scale, beta_sd, adaptive_iq, iq_em_max_iter, iq_em_step, adaptive_beta, lambda_beta2_a, lambda_beta2_b, lambda_beta2_fixed, adaptive_gamma, lambda_lasso2_fixed, log_flag, jittering, map_init, map_init_values, map_tol_obj, map_tol_grad, map_tol_rel_grad, map_tol_param, map_tol_rel_obj, map_iter, map_history_size, prior_beta, beta_spike_sd, beta_slab_sd, beta_slab_pi_a, beta_slab_pi_b, iq_smooth, iq_em_lp_tol, iq_em_warm_jitter, iq_em_estep, iq_em_inner_iter}{Passed unchanged to every \code{\link{getModel}} fit, with \code{getModel}'s
 defaults; see \code{\link{getModel}} for each. Every \code{getModel} argument is
 an argument here except those set from this function's own arguments:
 \code{y}, \code{w}, \code{seed}, \code{verbose}, \code{lambda_nc}; \code{taus}

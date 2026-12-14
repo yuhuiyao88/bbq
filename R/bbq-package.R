@@ -17,4 +17,5 @@
 
 # Column names used inside ggplot2 aesthetics.
 globalVariables(c("block", "fill_val", "stat", "lo", "hi", "mid", "q1", "q3",
-                         "med", "x", "y", "src"))
+                         "med", "x", "y", "src", "bj", "gamma_bar", "localized",
+                         "xmin", "xmax", "x0", "x1", "CL", "LCL", "UCL"))

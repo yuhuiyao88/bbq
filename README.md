@@ -49,14 +49,16 @@ for (t in 2:n) y[t] <- phi * y[t - 1] + s[t]
 y <- y / ar_sd
 
 # End to end (Steps 1-6): cross-validation over the Section 4 grid, refit of
-# the selected configuration on all T observations, and detection.
-out <- bbq(y, l = 30, w = 30, prior = "spike_slab_lasso")
-out$settings[c("lambda_iq", "shrinkage")]   # selected by Eq. (18): lambda_iq = 1000, spike sd = 0.1
+# the selected configuration on all T observations, and detection, with the
+# AR(1) error (ar1 = TRUE) and the post-LASSO pilot for the Eq. (12) bandwidth.
+out <- bbq(y, l = 30, w = 30, prior = "spike_slab_lasso",
+           ar1 = TRUE, bw_pilot = "post_lasso")
+out$settings[c("lambda_iq", "shrinkage")]   # selected by Eq. (18): lambda_iq = 10, spike sd = 0.1
 det <- out$detection
-det$tests$qss$ui$raw                        # OOC blocks on the QSS basis (Eq. 21): 9 10
-det$tests$qss$ui$cells$raw[, det$tests$qss$ui$raw, drop = FALSE]   # location cells only
-det$detected_blocks$signal_obs[det$tests$qss$ui$raw]               # localized change-points (Eq. 25): 273 303
-det$tests$qss$overall_ui_p                  # overall UI p-value (Eq. 22)
+det$tests$qss$ui$raw                        # OOC blocks on the QSS basis (Eq. 21): 10
+det$tests$qss$ui$cells$raw[, det$tests$qss$ui$raw, drop = FALSE]   # location cell only
+det$detected_blocks$signal_obs[det$tests$qss$ui$raw]               # localized change-point (Eq. 25): 303
+det$tests$qss$overall_ui_p                  # overall UI p-value (Eq. 22): 0.042
 
 # Figures 6-8 for the QSS basis
 plotQuantileProcess(out$fit, detection = det, basis = "qss")
@@ -68,16 +70,21 @@ The same steps one at a time; `bbqTune` sorts the grid by validation loss, so
 row 1 is the selected configuration, and the results are identical to `bbq()`:
 
 ```r
-cv  <- bbqTune(y, l = 30, w = 30, prior = "spike_slab_lasso")
+cv  <- bbqTune(y, l = 30, w = 30, prior = "spike_slab_lasso",
+               ar1 = TRUE, bw_pilot = "post_lasso")
 fit <- bbqFit(y, l = 30, w = 30, prior = "spike_slab_lasso",
-              lambda_iq = cv$lambda_iq[1], shrinkage = cv[[attr(cv, "shrinkage_arg")]][1])
+              lambda_iq = cv$lambda_iq[1], shrinkage = cv[[attr(cv, "shrinkage_arg")]][1],
+              ar1 = TRUE, bw_pilot = "post_lasso")
 det <- bbqDetect(fit, l = 30, w = 30)
 ```
 
-Blocks 9 and 10 cover observations 271-300 and 301-330, so the shift at
-observation 292 is found in the block that contains it and in the next one.
-The end-to-end run takes about five minutes on a laptop, most of it the 20
-cross-validation configurations.
+Blocks 9 and 10 cover observations 271-300 and 301-330. The shift starts at
+observation 292, near the end of block 9; it is flagged in block 10 and
+localized at observation 303. The selected configuration and the localized
+point can differ slightly across platforms and Stan toolchains. The end-to-end
+run takes a few minutes on a laptop, most of it the 20 cross-validation
+configurations. Without `ar1 = TRUE` the model assumes i.i.d. errors, and the
+default `bw_pilot = "v_lag"` reproduces the earlier bandwidth pilot.
 
 The shrinkage hyperparameter is the spike standard deviation for
 `"spike_slab"` and `"spike_slab_lasso"`, and the gamma hyperprior rate

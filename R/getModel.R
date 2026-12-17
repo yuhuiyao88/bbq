@@ -1042,6 +1042,23 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         L_Gs = rep_matrix(0, 0, 0);
       }
 
+      // L_Gs^{-1} Z' depends only on the design, so it is computed here once per fit
+      matrix[pr, n] LiZt = mdivide_left_tri_low(L_Gs, Z');
+
+      // Previous-day design and response (net of the offset); all zero where that day does not exist
+      matrix[n * has_prev, pr] Z_prev = rep_matrix(0, n * has_prev, pr);
+      vector[n * has_prev] y_prev_net = rep_vector(0, n * has_prev);
+      if (has_prev == 1) {
+        for (i in 1:n) {
+          if (is_first[i] == 0) {
+            Z_prev[i, 1] = 1;
+            for (j in 1:px) Z_prev[i, j + 1] = X_prev[i, j];
+            for (j in 1:r) Z_prev[i, p + j] = H_prev[i, j];
+            y_prev_net[i] = y_prev_eff[i] - off_prev[i];
+          }
+        }
+      }
+
       // IQ shrinkage weights are now data-driven (passed as w_iq_gamma, w_iq_beta)
       // Computed from pilot quantile regression estimates in R
   }
@@ -1223,49 +1240,30 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         }
       }
 
+      // ----- Fitted values and errors, one row per day and one column per quantile level -----
+      // Eq. (1): xi_{q,t} = y_t - eta_{q,t}. XI_LAG holds xi_{q,t-1}: xi_{q,0} = 0, or the
+      // previous day from the full series when has_prev = 1
+      matrix[m, pr] COEF = append_col(beta, gamma);
+      matrix[n, m] ETA = Z * COEF' + rep_matrix(eta_offset, m);
+      matrix[n, m] XI = rep_matrix(y_eff, m) - ETA;
+      matrix[n, m] XI_LAG = rep_matrix(0, n, m);
+      if (has_prev == 1) {
+        XI_LAG = rep_matrix(y_prev_net, m) - Z_prev * COEF';
+      } else if (n > 1) {
+        XI_LAG[2:n] = XI[1:(n - 1)];
+      }
+
       // ----- Score-based likelihood using Z = [X | H] with logit smoothing -----
       {
         if ((p + r) > 0) {
-          matrix[pr, m] S;
-          // AR(1): lagged errors xi_{q,t-1} (the autoregressor row of v_t) and psi_{q,t}
-          matrix[n * ar1, m] XL;
-          matrix[n * ar1, m] PSI;
-
-          for (q in 1:m) {
-            vector[pr] s_q = rep_vector(0.0, pr);
-            real xi_prev = 0;                  // xi_{q,0} = 0
-            for (i in 1:n) {
-              real xb = dot_product(to_vector(row(X_design, i)), to_vector(beta[q]));
-              real hb = (r > 0) ? dot_product(to_vector(row(H, i)), to_vector(gamma[q])) : 0;
-
-              real eta = xb + hb + eta_offset[i];
-              // Eq. (1): xi_{q,t} = y_t - eta_{q,t}; Eq. (13) scores epsilon_{q,t} = xi_{q,t} - phi_q xi_{q,t-1}
-              real xi = y_eff[i] - eta;
-              if (has_prev == 1) {             // previous day from the full series
-                if (is_first[i] == 1) {
-                  xi_prev = 0;
-                } else {
-                  real xb_p = beta[q, 1] + ((px > 0) ? dot_product(to_vector(row(X_prev, i)), to_vector(betaX[q])) : 0);
-                  real hb_p = (r > 0) ? dot_product(to_vector(row(H_prev, i)), to_vector(gamma[q])) : 0;
-                  xi_prev = y_prev_eff[i] - (xb_p + hb_p + off_prev[i]);
-                }
-              }
-              real r_i = xi - phi[q] * xi_prev;
-
-              real z  = fmin(20, fmax(-20, -r_i / smooth_T));
-              real Ilt = inv_logit(z);
-              real psi = tau_q[q] - Ilt;
-              if (ar1 == 1) { XL[i, q] = xi_prev; PSI[i, q] = psi; }
-              xi_prev = xi;
-
-              s_q[1:p]      += to_vector(row(X_design, i)) * psi;
-              if (r > 0) s_q[(p+1):pr] += to_vector(row(H, i)) * psi;
-            }
-            S[, q] = s_q;
-          }
+          // Eq. (13): psi_{q,t} from epsilon_{q,t} = xi_{q,t} - phi_q xi_{q,t-1}
+          matrix[n, m] EPS = XI - diag_post_multiply(XI_LAG, phi);
+          matrix[n, m] PSI;
+          for (q in 1:m)
+            PSI[, q] = tau_q[q] - inv_logit(fmin(20, fmax(-20, -EPS[, q] / smooth_T)));
 
           matrix[m, m] L_Q = cholesky_decompose(Q);
-          matrix[pr, m] A = mdivide_left_tri_low(L_Gs, S);
+          matrix[pr, m] A = LiZt * PSI;                    // L_Gs^{-1} S, S = Z' PSI
           matrix[m, pr] B = mdivide_left_tri_low(L_Q, A');
 
           target += -0.5 * dot_self(to_vector(B)) / n;
@@ -1276,9 +1274,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
           // e_q = xi_{q,t-1} - Z G^{-1} g_q (g_q = Z' xi_{q,t-1} / T), d_q = sum_t e_{q,t} psi_{q,t},
           // and R_ab = (1/T) sum_t e_{a,t} e_{b,t}.
           if (ar1 == 1) {
-            matrix[pr, m] Gq = (Z' * XL) / n;
-            matrix[pr, m] Cf = mdivide_right_tri_low(mdivide_left_tri_low(L_Gs, Gq)', L_Gs)';
-            matrix[n, m] Er = XL - Z * Cf;
+            matrix[n, m] Er = XI_LAG - LiZt' * (LiZt * XI_LAG) / n;
             vector[m] d = columns_dot_product(Er, PSI)';
             matrix[m, m] Kphi = Q .* (crossprod(Er) / n);
             for (k in 1:m) Kphi[k, k] = Kphi[k, k] + 1e-8;
@@ -1389,34 +1385,11 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       // Q_{tau_q}(t) = eta_{q,t} + phi_q xi_{q,t-1}, xi_{q,0} = 0 (= eta_{q,t} without AR(1))
       {
         real pen = 0;
-        vector[m] xi_lag = rep_vector(0, m);
+        matrix[n, m] QT = ETA + diag_post_multiply(XI_LAG, phi);
 
-        for (i in 1:n) {
-          vector[m] eta_row;
-          vector[m] Q_row;
-          for (q in 1:m) {
-            real xb = dot_product(to_vector(row(X_design, i)), to_vector(beta[q]));
-            real hb = (r > 0) ? dot_product(to_vector(row(H, i)), to_vector(gamma[q])) : 0;
-            eta_row[q] = xb + hb + eta_offset[i];
-            if (has_prev == 1) {                 // previous day from the full series
-              if (is_first[i] == 1) {
-                xi_lag[q] = 0;
-              } else {
-                real xb_p = beta[q, 1] + ((px > 0) ? dot_product(to_vector(row(X_prev, i)), to_vector(betaX[q])) : 0);
-                real hb_p = (r > 0) ? dot_product(to_vector(row(H_prev, i)), to_vector(gamma[q])) : 0;
-                xi_lag[q] = y_prev_eff[i] - (xb_p + hb_p + off_prev[i]);
-              }
-            }
-            Q_row[q] = eta_row[q] + phi[q] * xi_lag[q];
-          }
-          xi_lag = y_eff[i] - eta_row;
-
-          // Non-crossing penalty: penalize negative derivatives
-          for (q in 1:(m-1)) {
-            real dfdtau = (Q_row[q + 1] - Q_row[q]) / dtau[q];
-            pen += fmax(0, -dfdtau);
-          }
-        }
+        // Non-crossing penalty: penalize negative derivatives
+        for (q in 1:(m-1))
+          pen += sum(fmax(0, -(QT[, q + 1] - QT[, q]) / dtau[q]));
 
         pen /= (n * (m - 1));
         target += - lambda_nc * pen;

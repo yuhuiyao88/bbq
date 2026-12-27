@@ -1,6 +1,8 @@
-# bbq
-
-*When Both Center and Spread Move: Bayesian Bi-aspect Quantile Based Retrospective Changepoint Detection in Individual Autocorrelated Data*
+<h1 align="center">
+  When Both Center and Spread Move:<br>
+  <sub>Bayesian Bi-aspect Quantile Based Retrospective<br>
+  Changepoint Detection in Individual Autocorrelated Data</sub>
+</h1>
 
 Use `bbq` to find when the center or spread of a time series changed.
 It fits the lower quartile, median and upper quartile together. It uses

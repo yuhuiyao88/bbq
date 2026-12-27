@@ -313,8 +313,8 @@
         sum(log_mix(pi_s, dnorm(gamma, 0, sd$slab_sd, log = TRUE), dnorm(gamma, 0, sd$spike_sd, log = TRUE)))
     } else if (pc == 4L) {
       om <- gv("omega_group", r)
-      lp_gamma <- lp_gamma + sum(dinvgamma_log(om, 0.5, 0.5 * eff)) +
-        sum(dlaplace_log(gamma, 1 / sqrt(matrix(om, m, r, byrow = TRUE))))
+      lp_gamma <- lp_gamma + sum(dinvgamma_log(om, m + 0.5, eff / 4)) +
+        sum(dlaplace_log(gamma, 1 / matrix(om, m, r, byrow = TRUE)))
     } else if (pc == 6L) {
       pi_s <- gv("pi_slab", 1L)
       lp_gamma <- lp_gamma + dbeta(pi_s, sd$slab_pi_a, sd$slab_pi_b, log = TRUE) +
@@ -685,9 +685,11 @@
 #'   Laplace \eqn{\lambda^m \exp(-\lambda \|\gamma_j\|_2)} of Kyung et al. (2010),
 #'   \code{"adaptive_lasso"} the Laplace with local rate \eqn{\lambda_{q,j}} whose
 #'   square keeps its gamma hyperprior, and \code{"het_group_lasso"} the Laplace
-#'   with block rate \eqn{\sqrt{\omega_j}} whose Levy mixer stays a parameter. The
-#'   MAP is therefore the mode of the marginal posterior; the joint mode over the
-#'   scale latents does not exist (the density is unbounded as a scale tends to 0).
+#'   with shared interval rate \eqn{\omega_j}. For the shift coefficients,
+#'   \eqn{\omega_j \mid \lambda^2 \sim \mathrm{InvGamma}(m+1/2, \lambda^2/4)}
+#'   (shape, scale). The MAP fit optimizes the shifts and rates jointly after
+#'   integrating out only the local normal variances. The half-power group bridge
+#'   describes the marginal shift prior after integrating out \eqn{\omega_j}.
 #' @param beta_spike_sd,beta_slab_sd,beta_slab_pi_a,beta_slab_pi_b Spike-and-slab
 #'   hyperparameters for \code{betaX}.
 #' @param spike_sd,slab_sd,slab_pi_a,slab_pi_b Spike-and-slab hyperparameters.
@@ -1100,7 +1102,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       // Group-level mixer for beta hetero group lasso
       vector<lower=0>[px * (prior_beta_code == 5)] omega_beta_group;
 
-      // Group-level mixer for hetero group lasso (Levy)
+      // Shared Laplace rate for the heterogeneous group LASSO (Appendix A)
       // One per time block (consistent with group lasso grouping)
       vector<lower=0>[r * (prior_code == 4)] omega_group;
 
@@ -1347,16 +1349,13 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
             }
           }
 
-        // 4 = heterogeneous group lasso with Levy mixing
-        // Groups by time block (consistent with group lasso prior_code=1)
-        // omega_group[i]: block-level Levy scale (one per time block), kept as a parameter
-        // element scales integrated out: gamma_qj | omega_i ~ Laplace(rate sqrt(omega_i))
+        // 4 = heterogeneous group LASSO (Appendix A).
+        // omega_group is the Laplace rate itself. Only local variances are integrated out.
         } else if (prior_code == 4) {
-          real c_levy = lambda_lasso2_eff;
           for (i in 1:r) {
-            omega_group[i] ~ inv_gamma(0.5, 0.5 * c_levy);
+            omega_group[i] ~ inv_gamma(m + 0.5, lambda_lasso2_eff / 4.0);
             for (j in 1:m) {
-              target += double_exponential_lpdf(gamma[j, i] | 0, inv_sqrt(omega_group[i]));
+              target += double_exponential_lpdf(gamma[j, i] | 0, 1.0 / omega_group[i]);
             }
           }
 

@@ -315,9 +315,11 @@ integrated out: \code{"lasso"} is the Laplace prior with rate
 Laplace \eqn{\lambda^m \exp(-\lambda \|\gamma_j\|_2)} of Kyung et al. (2010),
 \code{"adaptive_lasso"} the Laplace with local rate \eqn{\lambda_{q,j}} whose
 square keeps its gamma hyperprior, and \code{"het_group_lasso"} the Laplace
-with block rate \eqn{\sqrt{\omega_j}} whose Levy mixer stays a parameter. The
-MAP is therefore the mode of the marginal posterior; the joint mode over the
-scale latents does not exist (the density is unbounded as a scale tends to 0).}
+with shared interval rate \eqn{\omega_j}. For the shift coefficients,
+\eqn{\omega_j \mid \lambda^2 \sim \mathrm{InvGamma}(m+1/2, \lambda^2/4)}
+(shape, scale). The MAP fit optimizes the shifts and rates jointly after
+integrating out only the local normal variances. The half-power group bridge
+describes the marginal shift prior after integrating out \eqn{\omega_j}.}
 
 \item{beta_spike_sd, beta_slab_sd, beta_slab_pi_a, beta_slab_pi_b}{Spike-and-slab
 hyperparameters for \code{betaX}.}

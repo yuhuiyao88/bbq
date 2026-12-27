@@ -85,7 +85,7 @@ bbqFit(
 
 \item{w}{Warm-up period.}
 
-\item{prior}{Prior on the shift coefficients (Section 2.3, Appendix B).}
+\item{prior}{Prior on the block shift coefficients.}
 
 \item{pattern}{\code{"sustained"} or \code{"isolated"} (see \code{\link{bbqDesign}}).}
 
@@ -96,12 +96,11 @@ tuned by \code{\link{bbqTune}}, given as one scalar: it sets \code{spike_sd} for
 the spike-type priors and \code{lambda_lasso2_b} for the LASSO-type priors. It is
 an error to give it together with a different value of that argument.}
 
-\item{lambda_nc}{Non-crossing weight \eqn{\lambda_{nc}} of Eq. (14).}
+\item{lambda_nc}{Weight \eqn{\lambda_{nc}} for the non-crossing penalty.}
 
-\item{n_draws}{Number of Laplace posterior draws \eqn{S}. The default 20000 is the
-number used in the simulation study: the decorrelation of Eq. (20) uses a
-covariance estimated from these draws, and fewer draws inflate the false alarm
-probability above its nominal level.}
+\item{n_draws}{Number of Laplace draws (default 20000). The detection
+step uses these draws to estimate the covariance of the block shifts.
+Using fewer draws can make this estimate less precise.}
 
 \item{seed}{Random seed.}
 
@@ -116,19 +115,18 @@ an argument here except those set from this function's own arguments:
 (\code{prior}); and the tuning-fit settings that \code{\link{cv_copss_grid}} fixes
 (\code{fit_method = "map"}, \code{map_hessian}, \code{laplace_n_samples}).}
 
-\item{lambda_lasso2_a, lambda_lasso2_b}{Shape \eqn{a_\lambda} and rate \eqn{b_\lambda}
-of the Gamma hyperprior on \eqn{\lambda^2} for the LASSO-type priors (Appendix B).
-Defaults 1 and 0.05.}
+\item{lambda_lasso2_a, lambda_lasso2_b}{Shape and rate of the gamma prior on \eqn{\lambda^2}
+for LASSO priors. The defaults are 1 and 0.05.}
 
-\item{spike_sd, slab_sd}{Standard deviations \eqn{\sigma_{spike}} and \eqn{\sigma_{slab}}
-of the spike and slab components (spike-and-slab and spike-and-slab LASSO priors,
-Eq. 16). Defaults 0.1 and 2.}
+\item{spike_sd, slab_sd}{Standard deviations of the spike and slab components.
+The defaults are 0.1 for the spike and 2 for the slab.}
 
 \item{slab_pi_a, slab_pi_b}{Shape parameters \eqn{a_\pi, b_\pi} of the Beta prior on
 the mixing weight \eqn{\pi_{slab}}. Defaults 1 and 1.}
 
-\item{ar1}{\code{FALSE} (default): i.i.d. errors. \code{TRUE}: the AR(1) error of Eq. (1),
-one coefficient \eqn{\phi_q} per quantile level (see \code{\link{getModel}}).}
+\item{ar1}{Use independent errors by default. Set \code{TRUE} to fit
+an AR(1) error model with one coefficient \eqn{\phi_q} per quantile
+(see \code{\link{getModel}}).}
 
 \item{lambda_phi2_a, lambda_phi2_b}{Shape \eqn{a_{\lambda_\varphi}} and rate
 \eqn{b_{\lambda_\varphi}} of the Gamma hyperprior on \eqn{\lambda_{\varphi,q}^2}
@@ -137,8 +135,8 @@ The prior-specific hyperparameter tuned by \code{shrinkage} (\code{spike_sd} for
 the spike-type priors, \code{lambda_lasso2_b} for the LASSO-type priors) takes its
 values from the grid; the others are held at the values given here.}
 
-\item{Q_identity}{\code{FALSE} (default): the quantile kernel \eqn{Q} of Eq. (9).
-\code{TRUE}: \eqn{Q} is the identity matrix.}
+\item{Q_identity}{Use the quantile kernel \eqn{Q} by default. Set
+\code{TRUE} to use the identity matrix.}
 
 \item{prior_phi}{Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}: \code{"adaptive_lasso"}
 (default; Leng, Tran and Nott 2014, one rate per quantile level) or \code{"uniform"}
@@ -159,9 +157,9 @@ series is consecutive days).}
 The \code{getModel} fit, with the design matrix in \code{$H}.
 }
 \description{
-MAP estimation of the penalized log-posterior of manuscript Eq. (17) at
-\eqn{\tau = (0.25, 0.50, 0.75)}, initialized at the \code{rq.fit.lasso} pilot,
-with Laplace draws when the negative Hessian is positive definite.
+By default, maximize the penalized log posterior at
+\eqn{\tau = (0.25, 0.50, 0.75)} starting from the \code{rq.fit.lasso} fit.
+The model uses Laplace draws when the negative Hessian is positive definite.
 For indefinite curvature after the Richardson retry, the default fit
 uses adaptive NUTS for posterior draws and retains the MAP point estimates.
 See \code{\link{getModel}} for the returned draw source and diagnostics.

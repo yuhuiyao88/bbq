@@ -63,7 +63,7 @@ decisions themselves are made (and recorded) by
 \code{changepoint::cpts()} of a binary-segmentation fit.}
 
 \item{comparator_label, proposed_label}{Legend labels of the comparator and of
-the proposed method.}
+BBQ.}
 
 \item{match_tol}{A proposed and a comparator change-point within this many
 observations of each other are drawn once, at the proposed location, as
@@ -87,7 +87,7 @@ Graph type 1: the observations with the five fitted quantile bands and, from a
 \code{detectChangepoints_gamma()} result, the localized change-points as
 circles on the series. Block-onset rules are off by default. When
 \code{comparator} gives the change-points of another method, the circles are
-colored by source: the proposed method, the comparator, or both when the two
+colored by source: BBQ, the comparator, or both when the two
 fall within \code{match_tol} observations of each other, with a legend inside
 the panel.
 }

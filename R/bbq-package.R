@@ -1,13 +1,12 @@
-#' bbq: Bayesian Bi-Aspect Quantile Change-Point Detection
+#' bbq: Detecting Changes in Time Series with Bayesian Quantile Regression
 #'
-#' Retrospective (Phase I) change-point detection in individual autocorrelated
-#' observations by Bayesian multiple quantile regression at the quantile levels
-#' (0.25, 0.50, 0.75), with location and scale inference through the median and
-#' the interquartile range.
+#' Detect changes in a time series by fitting the lower quartile, median and
+#' upper quartile together. Use the median to track location and the
+#' interquartile range to track spread.
 #'
-#' The manuscript workflow is \code{\link{bbq}}, or its steps
+#' Use \code{\link{bbq}} for the full analysis. To run individual steps, use
 #' \code{\link{bbqDesign}}, \code{\link{bbqTune}}, \code{\link{bbqFit}} and
-#' \code{\link{bbqDetect}}. Figures use \code{\link{plotQuantileProcess}},
+#' \code{\link{bbqDetect}}. Plot results with \code{\link{plotQuantileProcess}},
 #' \code{\link{plotQSSProcess}} and \code{\link{plotGammaHeatmap}}.
 #'
 #' @importFrom stats dbeta dgamma dnorm plogis

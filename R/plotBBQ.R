@@ -7,12 +7,12 @@
 #       method's change-points are supplied; no block-onset rules by default
 #   (2) plotQSSProcess() / plotLmomProcess() - shape profiles over time, bands only
 #   (3) plotGammaHeatmap()    - block-shift coefficient diagnosis (heatmap)
-#   (4) plotBBQSummary()      - (1) left, (2) over (3) right: the talk's figure
+#   (4) plotBBQSummary()      - quantile bands on the left and both panels on the right
 # A Date `time` vector gets yearly breaks with rotated labels.
 # ggplot2 is an optional (Suggests) dependency; each function checks for it at
 # call time so the package still loads and fits without ggplot2 installed.
 
-# UA / crimson palette shared across the three graphs
+# Shared colors for the three plots
 .bbq_pal <- list(ink = "#2A2123", steel = "#5B666D", crimson = "#9E1B32",
                  brick = "#76232F", rose = "#C46A78", gray = "#9AA5B1",
                  # Muted, low-chroma Morandi-style diverging pair for the heatmap:
@@ -39,7 +39,7 @@
     )
 }
 
-# Change-point marks by source (JSM 2026 talk): proposed method, comparator, both.
+# Distinguish changes found by BBQ, the comparison method or both.
 .bbq_cp_pal <- c(proposed = "#C62828", comparator = "#1565C0", both = "#6A1B9A")
 
 # Time axis: a Date vector gets yearly breaks with rotated labels; any other x
@@ -50,7 +50,7 @@
        ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1)))
 }
 
-# Legend drawn inside the panel, anchored at `position` (npc), as in the talk.
+# Position the legend inside the panel using normalized coordinates.
 .bbq_inset_legend <- function(position = c(0.995, 0.995)) {
   th <- ggplot2::theme(
     legend.justification = c(1, 1),
@@ -140,7 +140,7 @@
 #' \code{detectChangepoints_gamma()} result, the localized change-points as
 #' circles on the series. Block-onset rules are off by default. When
 #' \code{comparator} gives the change-points of another method, the circles are
-#' colored by source: the proposed method, the comparator, or both when the two
+#' colored by source: BBQ, the comparator, or both when the two
 #' fall within \code{match_tol} observations of each other, with a legend inside
 #' the panel.
 #'
@@ -165,7 +165,7 @@
 #'   (observation indices) from a comparator method, e.g.
 #'   \code{changepoint::cpts()} of a binary-segmentation fit.
 #' @param comparator_label,proposed_label Legend labels of the comparator and of
-#'   the proposed method.
+#'   BBQ.
 #' @param match_tol A proposed and a comparator change-point within this many
 #'   observations of each other are drawn once, at the proposed location, as
 #'   "Both". Default \code{NULL}: the block length recorded in \code{detection},
@@ -223,7 +223,7 @@ plotQuantileProcess <- function(fit, time = NULL, center = 0, scale = 1,
     ggplot2::geom_line(ggplot2::aes(y = med), color = pal$ink, linewidth = 0.9)
   }
 
-  # localized change-points of the proposed method (from `detection`)
+  # localized change-points of BBQ (from `detection`)
   lp <- integer(0)
   if (!is.null(detection)) {
     loc <- .bbq_sig_blocks(detection, basis = basis)
@@ -245,7 +245,7 @@ plotQuantileProcess <- function(fit, time = NULL, center = 0, scale = 1,
           size = 2.6, stroke = 0.8)
       }
     } else {
-      # Comparator overlay (talk_figures_lmom.R): a proposed and a comparator point
+      # A BBQ point and a comparison point
       # within `match_tol` observations are one detection, drawn once at the
       # proposed location. All three legend keys are shown even when a source is
       # empty, so figures of different series read the same.
@@ -298,11 +298,9 @@ plotQuantileProcess <- function(fit, time = NULL, center = 0, scale = 1,
 #'   its \code{detected_blocks} supplies both the block onset (dashed line) and the
 #'   localized change-point \code{signal_obs} (solid line), the latter obtained under
 #'   whichever \code{signal_position} was passed to \code{detectChangepoints_gamma()}.
-#' @param show_onset,show_located Logical display toggles (both default
-#'   \code{FALSE}: the profile is drawn as bands only, as in the JSM 2026 talk):
-#'   draw the block-onset rules and the localized change-point rules recorded in
-#'   \code{detection}. They only hide layers; the decisions themselves are
-#'   made (and recorded) by \code{detectChangepoints_gamma()}.
+#' @param show_onset,show_located Show the start of each flagged block or its
+#'   estimated change time. Both default to \code{FALSE}, which displays
+#'   the bands alone. These options affect the plot only.
 #' @param basis Which detection family supplies the change-point marks (default
 #'   \code{NULL}: the family recorded in \code{detection}, quantile first).
 #' @param seed Optional seed for \code{getEta()}.
@@ -347,7 +345,7 @@ plotQSSProcess <- function(fit, eta = NULL, H = NULL, X = NULL, time = NULL,
     if (isTRUE(show_onset) && length(ob) > 0)
       p <- p + ggplot2::geom_vline(xintercept = time[ob], color = pal$crimson,
                                    linetype = "dashed", linewidth = 0.35, alpha = 0.55)
-    # localized change-point within each OOC block (Eq. 27): solid, so it is
+    # localized change-point within each OOC block: solid, so it is
     # distinguishable from the dashed block onset.
     lp <- loc$located[!is.na(loc$located) & loc$located >= 1 & loc$located <= n]
     if (isTRUE(show_located) && length(lp) > 0)
@@ -460,7 +458,7 @@ plotLmomProcess <- function(fit, eta = NULL, H = NULL, X = NULL, time = NULL,
 #'   are bordered. Older results without those fields fall back to a quantile panel
 #'   (Holm-bordered), plus a QSS panel if \code{z_qss} is present.
 #' @param basis Optional subset of the families recorded in \code{detection} to
-#'   draw, e.g. \code{"lmom"} for the L-moment panel alone (the talk's figure).
+#'   draw, e.g. \code{"lmom"} for the L-moment panel alone.
 #'   Default \code{NULL}: every family the detection object carries.
 #' @param block_labels Optional labels for the block (x) axis (default block index).
 #'   Must be unique (they become factor levels). When supplied, the labels are
@@ -469,17 +467,12 @@ plotLmomProcess <- function(fit, eta = NULL, H = NULL, X = NULL, time = NULL,
 #'   Default \code{NULL}: all labels up to 12 blocks, about eight labels beyond.
 #' @param note_clipping Logical; if \code{TRUE}, append to the panel label how many cells
 #'   exceed \code{z_limit} and the largest |z| (default \code{FALSE}: the panel label is the
-#'   basis name only, e.g. "Quantile Shift Coefficient"; author's rule, 2026-09-10).
+#'   basis name only, e.g. "Quantile Shift Coefficient").
 #' @param title Optional plot title.
-#' @param mark_cells Logical; when \code{TRUE} (default) the cells responsible for a
-#'   OOC block are given a second, darker border. A block that the block-level
-#'   rule flags is bordered in \code{block_color}; inside it, each cell whose
-#'   \eqn{|\tilde z_{q,j}|} exceeds the block charting constant \eqn{c_j^{UI}} of
-#'   Eq. (21) (under the default \code{adjust = "raw"}) is bordered in
-#'   \code{cell_color}. This is the within-block localization step of
-#'   Section 3.2: it runs only inside blocks that have already signaled, so it
-#'   localizes a detected shift rather than adding a new family of tests, and the
-#'   false alarm probability remains that of the block-level rule.
+#' @param mark_cells If \code{TRUE} (default), highlight cells within flagged
+#'   blocks. The outer border uses \code{block_color}. Cells that exceed
+#'   the threshold for the selected decision rule have an additional border
+#'   in \code{cell_color}. Highlighting cells leaves block decisions unchanged.
 #' @param block_color Border color for cells of a OOC block (default grey).
 #' @param cell_color Border color for the localized cells within a OOC block
 #'   (default black).
@@ -576,14 +569,8 @@ plotGammaHeatmap <- function(fit, detection = NULL, block_labels = NULL,
     }
   }
 
-  ## ---- within-block localization (manuscript Sec 3.2): a OOC block is
-  ## bordered in block_color; inside it, a cell is bordered in cell_color when
-  ## its whitened statistic exceeds the SAME charting constant that flagged the
-  ## block -- Eqs. (21)/(23) for the raw rule, (22)/(24) for the calibrated
-  ## rule, and Eq. (25)'s adjusted constants under Bonferroni/Holm/BH. The flags
-  ## are computed by detectChangepoints_gamma() ($cells); a cell exceedance
-  ## implies the block exceedance, so cells localize the block decisions without
-  ## adding a hypothesis family. ----
+  # Use the block and cell flags already computed by detectChangepoints_gamma().
+  # Draw the darker cell border only within a flagged block.
   blk_col   <- if (!is.null(block_color)) block_color else pal$gray
   pos_color <- if (!is.null(pos_color))   pos_color   else pal$morandi_red
   neg_color <- if (!is.null(neg_color))   neg_color   else pal$morandi_blue
@@ -640,7 +627,7 @@ plotGammaHeatmap <- function(fit, detection = NULL, block_labels = NULL,
       ggplot2::scale_x_discrete(breaks = x_breaks)
     if (diverging) {
       # Legend for a FIXED scale: the end colors stand for "lim or more" / "-lim or less",
-      # because everything beyond the limit is clipped to them (author, 2026-09-10).
+      # because everything beyond the limit is clipped to them.
       fixed <- !is.null(fixed_lim) && is.finite(fixed_lim) && fixed_lim > 0
       brks <- pretty(c(-lim, lim)); brks <- brks[brks > -lim & brks < lim]
       brks <- c(-lim, brks, lim)
@@ -679,7 +666,7 @@ plotGammaHeatmap <- function(fit, detection = NULL, block_labels = NULL,
       note <- "  (posterior mean)"
       zscale <- FALSE                 # raw coefficients: +/-3 would be meaningless
     }
-    # Panel label: the basis name only (author, 2026-09-10) -- no rule suffix, no note.
+    # By default the panel label shows only the basis name.
     sc <- get_sig("quantile")
     panels$quantile <- heat(vals, rl, sc, get_sig_cells("quantile", sc, nrow(vals)),
                             flab, sub, diverging = TRUE,
@@ -764,7 +751,7 @@ plotGammaHeatmap <- function(fit, detection = NULL, block_labels = NULL,
 #' @param widths,heights Relative widths of the left and right columns, and
 #'   relative heights of the profile and heatmap panels.
 #' @param seed Optional seed for \code{getEta()}.
-#' @return A \pkg{patchwork} object. The talk used 12.6 by 5.5 inches at 200 dpi.
+#' @return A \pkg{patchwork} object.
 #' @noRd
 plotBBQSummary <- function(fit, detection, time = NULL, basis = c("lmom", "qss"),
                            eta = NULL, H = NULL, X = NULL, level = 0.95,

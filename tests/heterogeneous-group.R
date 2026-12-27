@@ -1,4 +1,4 @@
-# Appendix A. Check the normalized joint density for two group-specific
+# Check the normalized joint density for two group-specific
 # Laplace rates, including a zero shift and a nonzero shift.
 lp <- getFromNamespace(".bbq_lp17", "bbq")
 G <- cbind(c(0, 0, 0), c(-1, 0, 0.5))

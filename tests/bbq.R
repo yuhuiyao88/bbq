@@ -1,4 +1,4 @@
-# Checks that the BBQ wrappers are the existing functions at the manuscript settings.
+# Check that the wrappers and the underlying functions give the same results.
 # Run from the package root. Uses the installed package selected by R_LIBS.
 suppressPackageStartupMessages(library(bbq))
 ok <- function(label, cond) {
@@ -29,13 +29,13 @@ ref <- detectChangepoints_gamma(fit, taus, l = l, w = w, y = fit$y,
                                 signal_position = "score", alpha = 0.05,
                                 basis = c("quantile", "qss"), statistic = "ui",
                                 adjust = "raw")
-ok("bbqDetect is detectChangepoints_gamma at the manuscript settings", identical(det, ref))
+ok("bbqDetect reproduces the unadjusted UI rule on both bases", identical(det, ref))
 ok("decision rule is the unadjusted block rule", identical(det$adjust, "raw"))
 for (b in c("quantile", "qss")) {
   ui <- det$tests[[b]]$ui; m <- nrow(det$tests[[b]]$z)
-  ok(paste(b, "block constant is Eq. (21)"),
+  ok(paste(b, "block threshold accounts for the number of cells"),
      isTRUE(all.equal(ui$c_block, qnorm((1 + 0.95^(1 / m)) / 2))))
-  ok(paste(b, "block probability is Eq. (21)"),
+  ok(paste(b, "block probability uses the maximum absolute score"),
      isTRUE(all.equal(ui$pvalue, 1 - (2 * pnorm(ui$stat) - 1)^m)))
   ok(paste(b, "OOC blocks are p_j < FAP0"), identical(ui$raw, which(ui$pvalue < 0.05)))
 }
@@ -45,7 +45,7 @@ ok("location shift block flagged with its location cell",
 ok("scale shift block flagged with its scale cell",
    6L %in% det$tests$qss$ui$raw && det$tests$qss$ui$cells$raw["ScS", 6])
 
-# Table 2: QSS profiles are the median and the IQR of the fitted quantiles.
+# QSS profiles are the median and the IQR of the fitted quantiles.
 eta <- array(NA_real_, c(draws, 3, n))
 for (s in seq_len(draws)) eta[s, , ] <- beta[, 1] + gamma[s, , ] %*% t(H)
 qss <- getQSS(eta)

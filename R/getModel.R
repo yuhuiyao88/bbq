@@ -1,53 +1,24 @@
-# --- Session-level cache for compiled Stan model ---
-# The Stan code is a fixed string; only stan_data changes between calls.
-# Compiling once per R session avoids redundant 30-60s compilations.
+# Cache the compiled Stan model for this R session. Only its data vary across calls.
 .bbq_stan_cache <- new.env(parent = emptyenv())
 
 
-# ====================================================================
-# EM for the squared interquantile penalty weight, lambda_iq2
-# ====================================================================
-# Derivation: the EM fixed point for lambda_iq2 (see .bbq_iq_em_step below).
-#
-# The Stan model subtracts  lambda * P  from the target, where
-# lambda = sqrt(lambda_iq2) and P = pen_iq_total is the NORMALIZED weighted
-# penalty actually accumulated in the model block:
-#
-#   P = (1/n_comp) * [ (1/(r(m-1))) sum_{j,q} w^g_{q-1,j} |gamma[q,j]-gamma[q-1,j]|
-#                    + (1/(p_s(m-1))) sum_{j,q} w^b_{q-1,j} |beta[q,j+1]-beta[q-1,j+1]| ]
-#
-# Writing the contribution as -lambda * sum_k c_k |d_k| over the N differences,
-# the Laplace rate of difference k is a_k = lambda * c_k. Reading the fused factor
-# as a Laplace prior on the differences and applying the Gaussian scale-mixture
-# augmentation d_k | t_k ~ N(0, t_k), t_k | lambda ~ Exp(a_k^2 / 2) gives the M-step
-#
-#   lambda^2 = 2N / sum_k c_k^2 E[t_k],     E[t_k] = E|d_k| / a_k + 1 / a_k^2
-#
-# and, since sum_k c_k^2 E[t_k] = Sbar / lambda^(s) + N / (lambda^(s))^2 with
-# Sbar := sum_k c_k E|d_k| = E[P], the closed-form recursion on the SQUARED scale:
-#
-#   lambda_iq2^(s+1) = 2 N lambda_iq2^(s) / ( sqrt(lambda_iq2^(s)) * Sbar + N )
-#
-# whose fixed point is lambda* = N / Sbar, i.e. lambda_iq2* = (N / Sbar)^2.
-#
-# Sbar is therefore just the posterior mean of the very quantity the Stan model
-# computes, which is what .bbq_iq_Sbar() evaluates from the draws.
-#
-# IMPORTANT (see EM_FOR_LAMBDA_IQ_math.md sections 4 and 7): the scale-mixture
-# augmentation is exact, but this E-step uses a Laplace approximation to
-# p(gamma | y, lambda), not the exact conditional. The procedure is therefore an
-# APPROXIMATE empirical-Bayes EM and carries no monotone-ascent guarantee.
+# EM updates for the squared interquantile penalty weight.
+# Let N count the adjacent differences in the shift and slope blocks.
+# Sbar estimates the posterior mean of the weighted absolute differences.
+# Average within each nonempty block and then across blocks.
+# The update uses the unsmoothed differences even if the fit uses smoothing.
+# With a Laplace approximation or a finite set of draws, the estimated
+# objective can decrease between iterations.
 
-# Number of penalized adjacent-quantile differences (the N above).
+# Count all adjacent-quantile differences subject to the penalty.
 .bbq_iq_n_diff <- function(r, p_slope, m) {
   if (m < 2L) return(0L)
   as.integer((if (r > 0) r * (m - 1L) else 0L) +
              (if (p_slope > 0) p_slope * (m - 1L) else 0L))
 }
 
-# Posterior mean of pen_iq_total, i.e. Sbar = sum_k c_k E|d_k|.
-# draws$gamma is [S, m, r]; draws$beta is [S, m, p_total] with column 1 the
-# intercept, which is NOT penalized (mirrors the Stan model block exactly).
+# Compute Sbar from posterior draws. Arrays index draw, quantile and coefficient.
+# Skip the intercept in the first column of the beta block.
 .bbq_iq_Sbar <- function(draws, w_iq_gamma, w_iq_beta, r, p_slope, m) {
   if (m < 2L) return(NA_real_)
   qs <- 2:m
@@ -75,14 +46,10 @@
   total / n_comp
 }
 
-# Closed-form E-step (author, 2026-09-04): under the Laplace approximation each adjacent
-# difference is d ~ N(dhat, s^2), so |d| = s * (noncentral chi_1 with noncentrality
-# |dhat|/s) and E|d| is the folded-normal mean
-#   E|d| = s sqrt(2/pi) exp(-dhat^2 / (2 s^2)) + |dhat| (1 - 2 Phi(-|dhat|/s)),
-# with dhat the difference of the modes and s^2 = S_qq + S_{q-1,q-1} - 2 S_{q,q-1} from
-# the Laplace covariance of the coefficient block. Exact under the same approximation
-# the draws come from, and free of Monte Carlo noise. Same normalization as
-# .bbq_iq_Sbar(). Returns NA when the fit carries no Laplace covariance (mcmc paths).
+# Under the Laplace approximation each difference is normal with variance
+# S_qq + S_{q-1,q-1} - 2 S_{q,q-1}. Use its folded-normal mean to estimate
+# the expected absolute difference without simulation noise. Return NA if the
+# fit has no Laplace covariance so that the caller can use posterior draws.
 .bbq_folded_mean <- function(dhat, s) {
   s <- pmax(s, 1e-12); a <- abs(dhat)
   s * sqrt(2 / pi) * exp(-a^2 / (2 * s^2)) + a * (1 - 2 * stats::pnorm(-a / s))
@@ -112,50 +79,20 @@
   total / n_comp
 }
 
-# One update of lambda_iq2 (manuscript Appendix C).
-#   "recursion"  : the M-step recursion, Eq. (C.8), same fixed point, partial moves.
-#   "fixedpoint" : DEFAULT since 0.6.6 -- Eq. (C.9), the maximizer of the expected
-#                  complete-data log posterior over lambda. No other update is offered.
+# Update the squared penalty weight. The default uses the fixed point (N / Sbar)^2.
 .bbq_iq_em_step <- function(lambda_iq2, Sbar, N, step = c("fixedpoint", "recursion")) {
   step <- match.arg(step)
   if (!is.finite(Sbar) || !is.finite(lambda_iq2) || N <= 0) return(NA_real_)
   if (Sbar <= 0) return(NA_real_)          # no fusion signal; caller keeps current value
   if (step == "recursion") {
-    # Appendix C, Eq. (C.8): the M-step recursion (C.7) with (C.6) substituted,
-    #   lambda2_{s+1} = 2 N lambda2_s / (lambda_s Sbar + N),
-    # named the primary update in the manuscript; its fixed point is Eq. (C.9). It has the
-    # same fixed point but moves only part of the way each iteration, which keeps the
-    # iteration from leaping across a fused/unfused boundary and cycling (seen at
-    # r = 5 and r = 10 blocks on a real daily series, 2026-09-02).
+    # Move partway toward the fixed point to moderate large updates.
     return(2 * N * lambda_iq2 / (sqrt(lambda_iq2) * Sbar + N))
   }
   (N / Sbar)^2
 }
 
-# Posterior draws of beta/gamma from whichever machinery the fit_method used.
-# Laplace draws (fit_method = "map") and MCMC draws share the [S, m, .] layout.
-# ====================================================================
-# Exact penalized log posterior of manuscript Eq. (17), recomputed in R
-# ====================================================================
-# Author's ruling (2026-09-04): along the EM chain, monitor exactly Eq. (17),
-#   log pi(theta | Y, H) = l*(theta | Y, H) - P_NC(eta0, gamma) - P_IQ(gamma)
-#                          + log pi(gamma) + log pi(eta0),
-# recomputed here from the returned MAP coefficients and the Stan data. Stan's
-# returned value is NOT used: the `~` statements drop normalizing constants
-# and the experimental build smooths |d| in the IQ penalty, whereas (17) uses
-# Eq. (15) with the exact absolute value.
-#   l*      score likelihood, -0.5 ||B||^2 / n, as in the model block
-#   P_NC    lambda_nc x mean positive crossing of adjacent quantile curves
-#   P_IQ    sqrt(lambda_iq2) x normalized weighted sum of EXACT |d| (Eq. 15)
-#   pi(gamma) prior of gamma, written through its hierarchy latents and their
-#           hyperpriors exactly as the model block does (the mode is over them)
-#   pi(eta0) prior of beta0 and betaX (with their latents)
-# The data Jacobian of the log transform is added when log_flag = 1 (it is
-# constant in theta unless jittering). All log densities carry their constants.
-# `par` is the named vector returned by rstan::optimizing(as_vector = TRUE).
-# Named parameter vector in Stan's as_vector naming (name, name[i], name[i,j]) from
-# either the vector rstan::optimizing(as_vector = TRUE) returns or the list of
-# as_vector = FALSE. Since 0.6.9 the only bare scalar of the Stan program is smooth_T.
+# Convert either RStan optimization output format into a named parameter vector.
+# Preserve bracketed indices for vectors and matrices, including length-one vectors.
 .bbq_par_as_vector <- function(pl) {
   if (is.numeric(pl) && !is.null(names(pl))) return(pl)
   if (!is.list(pl)) return(NULL)
@@ -278,6 +215,8 @@
   chol(-H)
 }
 
+# Recompute the penalized log posterior for the EM trace. Use absolute
+# differences for the interquantile penalty and include density constants.
 .bbq_lp17 <- function(par, sd) {
   par <- .bbq_par_as_vector(par)
   if (!is.numeric(par) || is.null(names(par))) return(NULL)
@@ -359,13 +298,13 @@
     ll <- ll - 0.5 * sum(forwardsolve(t(chol(Kphi)), d)^2) / n
   }
 
-  # ---- P_NC, Eq. (14), on Q_{tau_q}(t) = eta_{q,t} + phi_q xi_{q,t-1} ----
+  # Penalize negative slopes between adjacent conditional quantiles.
   dtau <- diff(tau)
   QT <- ETA + sweep(XI_lag, 2, phi, "*")
   DF <- sweep(QT[, 2:m, drop = FALSE] - QT[, 1:(m - 1L), drop = FALSE], 2, dtau, "/")
   pen_nc <- as.numeric(sd$lambda_nc) * sum(pmax(0, -DF)) / (n * (m - 1L))
 
-  # ---- P_IQ, Eq. (15): exact |d| ----
+  # Evaluate the interquantile penalty with unsmoothed absolute differences.
   lam_iq <- sqrt(as.numeric(sd$lambda_iq2))
   pen_iq <- 0
   if (lam_iq > 0) {
@@ -420,7 +359,7 @@
     } else if (pc == 6L) {
       pi_s <- gv("pi_slab", 1L)
       lp_gamma <- lp_gamma + dbeta(pi_s, sd$slab_pi_a, sd$slab_pi_b, log = TRUE) +
-        sum(log_mix(pi_s, dlaplace_log(gamma, sd$slab_sd / sqrt(2)), dlaplace_log(gamma, sd$spike_sd / sqrt(2))))   # variance = sd^2, Appendix B
+        sum(log_mix(pi_s, dlaplace_log(gamma, sd$slab_sd / sqrt(2)), dlaplace_log(gamma, sd$spike_sd / sqrt(2))))   # variance = sd^2
     }
   }
 
@@ -480,14 +419,10 @@
 
 #' Smoothed Quantile Regression with Interquantile Shrinkage (Stan)
 #'
-#' Fits a multi-quantile (\eqn{m}) regression model where the conditional
-#' quantile function is modeled with a per-quantile intercept (in time or index)
-#' with optional fixed effects \eqn{X} and structured effects \eqn{H}.
-#' The \eqn{H}-coefficients are shrunk via **Bayesian LASSO-type priors**
-#' (group, elementwise, heterogeneous-group, or adaptive), and adjacent quantiles
-#' are softly penalized to discourage crossings. **Interquantile shrinkage**
-#' stabilizes outer quantiles by penalizing differences between adjacent quantile
-#' coefficients.
+#' Fit several conditional quantiles jointly. Each level has its own intercept,
+#' optional covariate effects \eqn{X}, and shift effects \eqn{H}. Priors control
+#' the size of the coefficients. Two optional penalties discourage crossings
+#' and large changes in coefficients between neighboring quantile levels.
 #'
 #' @section Model (high level):
 #' \describe{
@@ -496,26 +431,23 @@
 #'       \item \eqn{y_i} is optionally jittered (\code{u ~ Beta(1,1)}) and/or log-transformed.
 #'       \item Combined linear predictor
 #'       \eqn{\eta_{qi} = \beta_{0,q} + x_i^\top \beta_{X,q} + h_i^\top \gamma_q + \mathrm{offset}_i}.
-#'       \item \eqn{\beta_{0,q}} is a per-quantile intercept whose default prior is
-#'       centered at the warm-up-window empirical quantiles with unit-information
-#'       scale (Kass & Wasserman 1995) — equivalently, a power prior on the warm-up
-#'       window with discount \eqn{a_0 = 1/w} (Ibrahim & Chen 2000).
+#'       \item The default intercept prior centers each level on its empirical
+#'       quantile in the initial window. If \code{w = 0}, use the full series.
 #'     }
 #'   }
 #'   \item{Interquantile shrinkage}{
-#'     Penalizes differences between adjacent quantile coefficients for gamma and beta slopes
-#'     using data-driven adaptive weights from pilot quantile regression estimates:
-#'     \eqn{\text{pen}_{\text{IQ}} = \sum_{q=2}^m \sum_j w_{q,j} |\theta_{q,j} - \theta_{q-1,j}|}
-#'     where \eqn{w_{q,j} = 1 / \max(|\tilde{\theta}_{q,j} - \tilde{\theta}_{q-1,j}|, \epsilon_w)}
-#'     and \eqn{\tilde{\theta}} are pilot estimates from separate quantile regressions
-#'     (Jiang, Wang, & Bondell 2013).
-#'     Weights are applied separately to gamma and beta slopes.
-#'     Falls back to uniform weights (all 1) when \pkg{quantreg} is not available.
-#'     Note: Intercept (beta0) is NOT penalized (per Jiang, Wang, & Bondell 2013).
+#'     A pilot regression at each quantile supplies weights for the shift and
+#'     slope coefficients. The weight is the reciprocal of the absolute pilot
+#'     difference between adjacent levels, capped at \code{1 / eps_w}.
+#'     If \pkg{quantreg} is unavailable, the weights are all one.
+#'     The model averages weighted differences within each coefficient block,
+#'     then averages the nonempty blocks. It leaves the intercept unpenalized.
 #'   }
 #'   \item{Non-crossing penalty}{
-#'     Adds an L1 hinge on the finite-difference derivative in \eqn{\tau},
-#'     scaled by \code{lambda_nc}.
+#'     For each observation, divide each change in fitted conditional quantiles
+#'     by the gap between the corresponding quantile levels. The penalty is
+#'     \code{lambda_nc} times the mean magnitude of the negative slopes, with
+#'     nonnegative slopes contributing zero.
 #'   }
 #' }
 #'
@@ -523,21 +455,16 @@
 #' @param taus Numeric vector of target quantile levels in \eqn{(0,1)}, length \eqn{m}.
 #' @param H Numeric matrix \eqn{n \times r} of structured predictors for group-lasso
 #'   coefficients \eqn{\gamma}. If \eqn{r = 0}, pass a zero-column matrix.
-#' @param w Integer \eqn{\ge 1}. Used for initial quantile estimation from first w observations.
+#' @param w Number of initial observations used for the default intercept prior.
+#'   Zero uses the full series.
 #' @param X Optional numeric matrix \eqn{n \times p_x} of user-supplied covariates.
 #'   An intercept column is added internally and assigned its own weakly informative prior.
 #' @param offset Optional numeric vector of length \eqn{n} added to the linear predictor.
 #' @param alpha Deprecated scalar retained for backward compatibility. It is no
 #'   longer used in the \code{adaptive_lasso} or \code{het_group_lasso} prior
 #'   construction.
-#' @param eps_w Positive scalar FLOOR on the pilot adjacent-difference used in the
-#'   adaptive IQ weight. Appendix C / manuscript Eq. (15) define
-#'   \eqn{w_{q,j} = |\gamma^{pilot}_{q,j} - \gamma^{pilot}_{q-1,j}|^{-1}}; this floor reproduces
-#'   that exactly whenever the pilot difference is at least eps_w, and only caps the
-#'   weight at 1/eps_w for degenerate (near-zero) differences. Before 0.6.1 the code
-#'   used \eqn{(diff + eps_w)^{-1}}, which perturbed EVERY weight rather than only the
-#'   degenerate ones
-#'   in the IQ shrinkage weights (default 1e-6).
+#' @param eps_w Positive lower bound on the absolute pilot difference before taking
+#'   its reciprocal. This caps each interquantile weight at \code{1 / eps_w}.
 #' @param c_sigma Positive scalar scaling factor for the base scale (default 1.0).
 #' @param base_scale Optional positive scalar smoothing bandwidth. Defaults to the
 #'   rule-of-thumb \code{1.06 * s * length(y)^(-1/5)} with
@@ -566,93 +493,56 @@
 #'   and \eqn{y_{t-1}} gives the residuals. If either step fails or gives
 #'   \code{IQR_0 = 0}, it falls back to \code{"lag"}. The pilot actually used is
 #'   returned as \code{bw_pilot_used}.
-#' @param beta0_loc Prior location for the per-quantile intercept \code{beta0};
-#'   \code{NULL} (default) or a length-\code{m} numeric vector on the modeling
-#'   scale of \code{y}. When \code{NULL}, set to the empirical \code{taus}-quantiles
-#'   of the warm-up period \code{y_model[1:w]} — the empirical-quantile anchoring
-#'   of the tau-specific intercept of Yang and He (2012, Annals of Statistics).
-#' @param beta0_scale Prior std dev for the per-quantile intercept \code{beta0};
-#'   \code{NULL} (default), a positive scalar (recycled), or a length-\code{m}
-#'   vector, on the modeling scale of \code{y} (log scale when \code{log_flag = 1}).
-#'   When \code{NULL}, set to the unit-information prior of Kass and Wasserman
-#'   (1995): \code{sqrt(taus * (1 - taus)) / f_hat}, with \code{f_hat} a kernel
-#'   density estimate of the warm-up period evaluated at \code{beta0_loc}, so the
-#'   prior carries the information of a single warm-up observation about each
-#'   quantile. Together with the default \code{beta0_loc} this equals the power
-#'   prior on the warm-up period with discount \code{a0 = 1/w} (Ibrahim and Chen
-#'   2000; Bourazas, Kiagias and Tsiamyrtzis 2022). The prior is
-#'   \code{beta0[q] ~ Normal(beta0_loc[q], beta0_scale[q])}.
+#' @param beta0_loc Optional vector of prior means for the intercepts, one per
+#'   quantile on the modeling scale. The default uses the empirical quantiles
+#'   of the first \code{w} observations or the full series when \code{w = 0}.
+#' @param beta0_scale Positive prior standard deviation for the intercepts, supplied as a
+#'   single value or one per quantile on the modeling scale. The default is
+#'   \code{sqrt(taus * (1 - taus)) / f_hat}, where \code{f_hat} is a kernel
+#'   density estimate at each prior mean using the same initial window.
+#'   Supply this argument explicitly if that window has a constant response.
 #' @param beta_sd Positive scalar prior std dev for \code{betaX} coefficients under
 #'   \code{prior_beta = "normal"} (default 1.0).
-#' @param lambda_nc Non-negative scalar weight for the non-crossing penalty (larger is
-#'   stricter; 0 = no NC penalty).
-#' @param lambda_iq2 \code{NULL} (default) or a non-negative scalar, the \strong{squared}
-#'   interquantile (IQ) shrinkage weight \eqn{\lambda_{iq}^2}. The penalty applied to the
-#'   target is \eqn{\sqrt{\lambda_{iq}^2}\sum_q |\gamma_q - \gamma_{q-1}|}, i.e. the
-#'   effective L1 fusion rate is the \emph{square root} of this argument, matching the
-#'   \code{lambda_lasso2} / \code{lambda_beta2} convention. Larger = stronger fusion;
-#'   0 = none. \code{NULL} means 1. The value is chosen by cross-validation on a grid
-#'   (see \code{\link{cv_copss_grid}}); the README workflow uses
-#'   \code{c(0, 1, 10, 100, 1000)^2}. When \code{adaptive_iq = TRUE} it is instead the
-#'   starting value of the EM and must be strictly positive.
-#' @param adaptive_iq Logical; default \code{FALSE} (since 0.6.11): \code{lambda_iq2} is
-#'   used as a fixed value and the model is fitted once. If \code{TRUE},
-#'   \eqn{\lambda_{iq}^2} is learned by the EM of Appendix C, run between refits.
-#'   The EM is no longer the documented workflow: on a change-point design its fixed
-#'   point is total fusion (\eqn{\lambda_{iq}} of order \eqn{10^4}), at which scale and
-#'   shape shifts are not detectable; the grid search on the held-out score selects
-#'   moderate values instead. Each EM iteration is a full refit, so
-#'   \code{adaptive_iq = TRUE} costs up to \code{iq_em_max_iter} times a single fit.
-#' @param iq_em_max_iter Maximum number of EM iterations (refits) when
-#'   \code{adaptive_iq = TRUE} (default 60). Each iteration recomputes \eqn{\bar S}
-#'   from a fit at the updated \eqn{\lambda}. The fixed-point update usually needs a
-#'   handful of iterations; after a switch to the recursion, allow several dozen.
-#' @param iq_smooth Smoothing constant of the absolute value in the interquantile
-#'   penalty inside the optimizer: |d| is replaced by sqrt(d^2 + iq_smooth^2) so that
-#'   the objective is differentiable at fused solutions and warm restarts move
-#'   (default 1e-4; 0 restores the exact absolute value). The EM monitor \code{lp17}
-#'   always uses the exact absolute value of Eq. (15).
-#' @param iq_em_inner_iter \code{NULL} (default): within every EM iteration the optimizer
-#'   runs to its own stopping rule. An integer caps the L-BFGS iterations of EVERY
-#'   EM step's optimizer call at that value; \code{1} gives the pattern one optimizer
-#'   iteration, one EM update, repeat (each call continues from the previous solution
-#'   but rstan restarts the L-BFGS memory). Tested in the ar_ext5 smoke test
-#'   (2026-09-04); the E-step then evaluates the Laplace approximation at a point that
-#'   is not the mode, so the trace should be read with that in mind.
-#' @param iq_em_estep How the E-step expectation E|d| of Appendix C, Eq. (C.6), is
-#'   evaluated. \code{"closed"} (default): the folded-normal mean of each adjacent
-#'   difference under the Laplace approximation, E|d| = s sqrt(2/pi) exp(-dhat^2/(2 s^2))
-#'   + |dhat| (1 - 2 Phi(-|dhat|/s)), with dhat the difference of the modes and s its
-#'   Laplace standard deviation -- exact under the approximation and free of Monte
-#'   Carlo noise (|d|/s is a noncentral chi with one degree of freedom).
-#'   \code{"draws"}: the average of |d| over the \code{laplace_n_samples} draws.
-#'   Fits without a Laplace covariance (\code{"mcmc"}, \code{"map_mcmc"}, Hessian
-#'   failure) always use the draws. The trace records both values.
-#' @param iq_em_lp_tol Stopping rule of the EM chain: the chain stops as soon as the
-#'   relative gain in the complete-data log posterior -- manuscript Eq. (17) plus the
-#'   normalizing term \eqn{r(m-1) \log \lambda_{iq}} of the fused prior (Appendix C,
-#'   Eq. C.1), recomputed exactly at the step's solution (trace columns \code{lp_cd},
-#'   \code{lp_cd_gain}; Eq. 17 alone in \code{lp17}) -- is below this fraction of the
-#'   previous value's magnitude (floored at 1). Default 1e-2, the classic loose EM
-#'   criterion. The term is constant within a
-#'   fit, so the inner optimization is unchanged, and it is a constant when
-#'   \code{adaptive_iq = FALSE}. The only other exits are a non-finite update and
-#'   \code{iq_em_max_iter}.
-#' @param iq_em_step How \eqn{\lambda_{iq}^2} is updated at each EM iteration:
-#'   \code{"fixedpoint"} (default), the fixed point of the M-step, Appendix C Eq. (C.9),
-#'   which the maximization of the expected complete-data log posterior gives directly;
-#'   \code{"recursion"}, the augmented-model recursion Eq. (C.8), which has the same
-#'   fixed point and moves part of the way per iteration.
-#' @param iq_em_warm_jitter The estimation is one chain: the optimizer starts at the
-#'   pilot initialization of Section 2.4 once, and every EM iteration after the first
-#'   starts the MAP optimization at the previous iteration's full solution
-#'   (coefficients and hierarchy latents). If the optimizer returns that start
-#'   unchanged (a failed first line search on a kink of the fused penalty), it is
-#'   restarted from the same solution with a small jitter on the unbounded
-#'   coefficients; \code{iq_em_warm_jitter} gives the jitter standard deviations
-#'   tried in order. The trace column \code{warm_status} records "start" (first
-#'   iteration), "moved", "jitter<k>" or "stalled". The chain applies to
-#'   \code{fit_method = "map"} and to the MAP stage of \code{"map_mcmc"}.
+#' @param lambda_nc Nonnegative weight on the penalty for crossings between adjacent
+#'   conditional quantiles. Zero disables this penalty.
+#' @param lambda_iq2 Squared interquantile penalty weight. The model multiplies
+#'   the weighted difference penalty by \code{sqrt(lambda_iq2)}.
+#'   Zero disables the penalty for a fixed fit. With \code{adaptive_iq = TRUE},
+#'   a supplied value must be positive and sets the starting weight.
+#'   The default \code{NULL} uses 1 for a fixed fit or the squared number of
+#'   penalized differences for adaptive updates when differences are present.
+#'   Use \code{\link{cv_copss_grid}} to compare candidate values.
+#' @param adaptive_iq If \code{FALSE} (default), fit once with a fixed interquantile
+#'   weight. If \code{TRUE}, update the weight between fits by approximate
+#'   expectation maximization (EM). Each iteration requires a model fit.
+#' @param iq_em_max_iter Maximum number of refits when \code{adaptive_iq = TRUE}.
+#' @param iq_smooth Smoothing constant for the absolute difference in the fitted
+#'   interquantile penalty. A difference \code{d} contributes
+#'   \code{sqrt(d^2 + iq_smooth^2)} before weighting. Zero restores the absolute
+#'   value. This also smooths group LASSO norms. The \code{lp17} trace uses
+#'   unsmoothed absolute differences for the interquantile penalty.
+#' @param iq_em_inner_iter Optional limit on the number of optimizer iterations within
+#'   each EM step. The default \code{NULL} lets the optimizer use its own
+#'   stopping rule. A low limit can end a fit before it reaches a mode.
+#' @param iq_em_estep How to estimate the expected absolute difference between adjacent
+#'   coefficients. The default \code{"closed"} uses the folded-normal mean
+#'   under the Laplace approximation. Use \code{"draws"} to average over
+#'   posterior draws. Fits without a usable Laplace covariance use draws
+#'   when available.
+#' @param iq_em_lp_tol Stop EM when the absolute change in \code{lp_cd} falls below
+#'   this tolerance times the larger of 1 and the previous absolute value of
+#'   \code{lp_cd}. This criterion includes the normalization term
+#'   \eqn{N \log \lambda_{iq}}, where \eqn{N} is the number of penalized
+#'   differences. The term is constant within a fit and varies across updates.
+#' @param iq_em_step How to update the squared weight. The default \code{"fixedpoint"}
+#'   uses \code{(N / Sbar)^2}, where \code{Sbar} is the estimated posterior
+#'   mean of the weighted difference penalty before multiplying by the rate.
+#'   The \code{"recursion"} option moves partway toward the same fixed point.
+#' @param iq_em_warm_jitter Standard deviations for successive retries when a MAP refit
+#'   returns its starting coefficients unchanged. After the first fit,
+#'   each EM step starts from the preceding solution. A retry adds Gaussian
+#'   noise to the intercepts, slopes and shifts. An empty vector disables
+#'   retries. The trace column \code{warm_status} records the outcome.
 
 #' @param adaptive_beta Logical; if TRUE (default), the beta-side shrinkage level
 #'   \eqn{\lambda_\beta^2} is learned from data for LASSO-type priors. If FALSE,
@@ -661,14 +551,11 @@
 #'   beta-side LASSO-type shrinkage hierarchy.
 #' @param lambda_beta2_fixed Positive scalar; fixed value for the beta-side shrinkage
 #'   level \eqn{\lambda_\beta^2} when \code{adaptive_beta = FALSE} (default 1).
-#' @param lambda_lasso2_a,lambda_lasso2_b Positive shape/rate hyperparameters of the
-#'   conjugate gamma hyperprior on the rates of the LASSO-type priors (Appendix B).
-#'   For \code{"lasso"}, \code{"group_lasso"} and \code{"het_group_lasso"} they are
-#'   the prior of the global rate \eqn{\lambda^2 \sim Gamma(a_\lambda, b_\lambda)}
-#'   (Park and Casella, 2008, Sec. 3.2). For \code{"adaptive_lasso"} they are the prior
-#'   of every local rate directly, \eqn{\lambda^2_{q,j} \sim Gamma(a_\lambda, b_\lambda)}
-#'   (Leng, Tran and Nott, 2014, Eq. 7); the adaptive LASSO has no global rate, so
-#'   \code{adaptive_gamma} and \code{lambda_lasso2_fixed} do not affect it.
+#' @param lambda_lasso2_a,lambda_lasso2_b Positive shape and rate of the gamma prior on squared
+#'   shrinkage rates. The LASSO and both group LASSO options use one global
+#'   rate when \code{adaptive_gamma = TRUE}. The adaptive LASSO gives each
+#'   coefficient its own rate, so \code{adaptive_gamma} and
+#'   \code{lambda_lasso2_fixed} have no effect for that prior.
 #' @param adaptive_gamma Logical; if TRUE (default), the global shrinkage level
 #'   \eqn{\lambda^2} is learned from data via a Gamma prior. If FALSE, the fixed
 #'   value \code{lambda_lasso2_fixed} is used.
@@ -751,24 +638,19 @@
 #'     \item "map": MAP estimates with Laplace draws or the NUTS fallback described under \code{map_hessian}.
 #'   }
 #' @param laplace_n_samples Number of samples for Laplacian approximation (when fit_method = "map").
-#' @param ar1 Logical. \code{FALSE} (default): i.i.d. errors. \code{TRUE}: the error follows
-#'   the AR(1) model of Eq. (1), \eqn{\xi_{q,t} = \phi_q \xi_{q,t-1} + \varepsilon_{q,t}} with
-#'   \eqn{\xi_{q,t} = y_t - \eta_{q,t}}, \eqn{\xi_{q,0} = 0}, and the score of Eq. (13) is
-#'   evaluated at \eqn{\varepsilon_{q,t}}. Each quantile level has its own coefficient
-#'   \eqn{\phi_q = 2/(1 + e^{-\varphi_q}) - 1} (Jones 1980), with the prior set by
-#'   \code{prior_phi}. The NC penalty is then applied to the conditional quantile
-#'   \eqn{Q_{\tau_q}(t) = \eta_{q,t} + \phi_q \xi_{q,t-1}}.
-#' @param prior_phi Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}:
-#'   \code{"adaptive_lasso"} (default), the adaptive LASSO hierarchy of Leng, Tran and Nott
-#'   (2014) with one rate per quantile level, \eqn{\varphi_q | \omega_q^2 \sim N(0, \omega_q^2)},
-#'   \eqn{\omega_q^2 | \lambda_{\varphi,q} \sim Exp(\lambda_{\varphi,q}^2/2)},
-#'   \eqn{\lambda_{\varphi,q}^2 \sim Gamma(a, b)} (\eqn{\omega_q^2} integrated out, giving a
-#'   Laplace prior with rate \eqn{\lambda_{\varphi,q}}); or \code{"uniform"},
-#'   \eqn{\phi_q \sim} Uniform(-1, 1) on \eqn{\phi_q} itself, as in Chen et al. (2026): a
-#'   constant density, so the MAP of \eqn{\phi_q} is the maximizer over \eqn{(-1, 1)}.
-#' @param lambda_phi2_a,lambda_phi2_b Shape and rate of the Gamma hyperprior on
-#'   \eqn{\lambda_{\varphi,q}^2} (\code{prior_phi = "adaptive_lasso"}); the defaults 1 and
-#'   0.05 follow Aghamohammadi and Bahmani (2024, Sec. 2.2).
+#' @param ar1 If \code{TRUE}, model each residual as a quantile-specific AR(1)
+#'   process. Subtract \eqn{\phi_q} times the previous residual from the
+#'   current residual before computing the score. The first lag is zero.
+#'   The crossing penalty uses conditional quantiles that include the
+#'   lagged residual contribution. The default \code{FALSE} omits this term.
+#' @param prior_phi Prior for the autoregressive coefficients when \code{ar1 = TRUE}.
+#'   The default \code{"adaptive_lasso"} gives each unconstrained parameter
+#'   \eqn{\varphi_q} a Laplace prior with its own rate. The transformation
+#'   \eqn{\phi_q = 2/(1 + e^{-\varphi_q}) - 1} bounds the AR(1) coefficient.
+#'   The \code{"uniform"} option uses a constant density on \eqn{(-1,1)}
+#'   for \eqn{\phi_q}.
+#' @param lambda_phi2_a,lambda_phi2_b Shape and rate of the gamma prior on each squared
+#'   autoregressive shrinkage rate when \code{prior_phi = "adaptive_lasso"}.
 #' @param ar1_prev \code{NULL} (default) or, for a fit to rows that are not consecutive days
 #'   (the cross-validation folds of \code{\link{cv_copss_grid}}), a list giving for each
 #'   fitted row the PREVIOUS day of the full series: \code{y} (response), \code{H} and
@@ -776,61 +658,32 @@
 #'   the first day, so \eqn{\xi_{q,0} = 0}). With \code{ar1 = TRUE} the lag
 #'   \eqn{\xi_{q,t-1} = y_{t-1} - \eta_{q,t-1}} is then built from the previous day, not
 #'   from the previous fitted row. Ignored when \code{ar1 = FALSE}.
-#' @param Q_identity Logical. \code{FALSE} (default): the quantile kernel of Eq. (9),
-#'   \eqn{Q_{ab} = \min(\tau_a, \tau_b) - \tau_a \tau_b}. \code{TRUE}: \eqn{Q} is the
-#'   \eqn{m \times m} identity matrix. Together with \code{ar1}, \code{lambda_nc = 0} and
-#'   \code{lambda_iq2 = 0} (no NC and no IQ penalty) this gives settings comparable to
-#'   Chen et al. (2026).
+#' @param Q_identity If \code{TRUE}, use the identity matrix for the quantile
+#'   kernel. The default \code{FALSE} uses
+#'   \eqn{Q_{ab} = \min(\tau_a, \tau_b) - \tau_a \tau_b}.
 #' @param prior_beta Prior type for \code{betaX}: \code{"normal"}, \code{"lasso"},
 #'   \code{"spike_slab"}, \code{"group_lasso"}, \code{"het_group_lasso"}, or
 #'   \code{"adaptive_lasso"}. The intercept \code{beta0} always retains its own
 #'   normal prior \code{beta0[q] ~ Normal(quantile(y[1:w], tau_q), beta0_scale[q])}.
-#' @param prior_gamma Prior type for gamma: \code{"spike_slab"} (default),
-#'   \code{"group_lasso"}, \code{"lasso"}, \code{"het_group_lasso"}, \code{"adaptive_lasso"}, or
-#'   \code{"spike_slab_lasso"} (a continuous Laplace spike + Laplace slab mixture,
-#'   Rockova & George 2018; reuses \code{spike_sd}/\code{slab_sd} as Laplace scales).
-#'   The \code{"adaptive_lasso"} option follows a Leng et al. (2014)-style hierarchy
-#'   with coefficient-specific local shrinkage parameters. The
-#'   \code{"het_group_lasso"} option combines group-level shrinkage with
-#'   coefficient-level local scales, without pilot weights.
-#'   Since 0.6.8 every LASSO-type prior is fitted with its normal-scale latents
-#'   integrated out: \code{"lasso"} is the Laplace prior with rate
-#'   \eqn{\lambda} (Park and Casella, 2008), \code{"group_lasso"} the multivariate
-#'   Laplace \eqn{\lambda^m \exp(-\lambda \|\gamma_j\|_2)} of Kyung et al. (2010),
-#'   \code{"adaptive_lasso"} the Laplace with local rate \eqn{\lambda_{q,j}} whose
-#'   square keeps its gamma hyperprior, and \code{"het_group_lasso"} the Laplace
-#'   with shared interval rate \eqn{\omega_j}. For the shift coefficients,
-#'   \eqn{\omega_j \mid \lambda^2 \sim \mathrm{InvGamma}(m+1/2, \lambda^2/4)}
-#'   (shape, scale). The MAP fit optimizes the shifts and rates jointly after
-#'   integrating out only the local normal variances. The half-power group bridge
-#'   describes the marginal shift prior after integrating out \eqn{\omega_j}.
+#' @param prior_gamma Prior for the shift coefficients. The default \code{"spike_slab"}
+#'   mixes two normal distributions. The \code{"spike_slab_lasso"} option
+#'   mixes two Laplace distributions. Both use the supplied standard deviations.
+#'   The \code{"lasso"} prior uses a common Laplace rate, while
+#'   \code{"adaptive_lasso"} uses a separate rate per coefficient.
+#'   The \code{"group_lasso"} prior shrinks each time block by its Euclidean
+#'   norm across quantiles. With \code{"het_group_lasso"}, the coefficients
+#'   in a block share a Laplace rate \eqn{\omega_j} with an inverse-gamma
+#'   prior of shape \eqn{m + 1/2} and scale \eqn{\lambda^2 / 4}.
+#'   The MAP fit estimates the shifts and block rates jointly, integrating
+#'   out the local normal variances.
 #' @param beta_spike_sd,beta_slab_sd,beta_slab_pi_a,beta_slab_pi_b Spike-and-slab
 #'   hyperparameters for \code{betaX}.
-#' @param spike_sd,slab_sd,slab_pi_a,slab_pi_b Spike-and-slab hyperparameters.
-#'   NOTE: \code{spike_sd}/\code{slab_sd} are STANDARD DEVIATIONS; the
-#'   manuscript's spike-and-slab specification is written in variances
-#'   (variance = sd^2). For \code{prior_gamma = "spike_slab_lasso"} the Laplace
-#'   components are parametrized so that their variances are likewise
-#'   \code{spike_sd^2} and \code{slab_sd^2} (Laplace scale = sd / sqrt(2)), as in
-#'   Appendix B.
-#'
-#'   \code{spike_sd} defaults to \strong{0.1} (raised from 0.05 in 0.5.2). A
-#'   narrower spike makes the null mixture component close to a point mass, so
-#'   any noise-driven \code{gamma} is pushed into the slab and flagged. In the
-#'   lmom_3cfg simulation this dominated the false-alarm rate: on the null arm,
-#'   \code{spike_sd <= 0.05} flagged 71 of 155 replications (0.458) against 1 of
-#'   85 (0.012) for \code{spike_sd >= 0.10} -- Fisher exact p = 6.5e-16, odds
-#'   ratio 70. Values below 0.1 are still accepted but will inflate the
-#'   false-alarm rate of \code{prior_gamma = "spike_slab"} and
-#'   \code{"spike_slab_lasso"}; the effect is not removable by any multiplicity
-#'   correction, since those detections survive Bonferroni, Holm, BH and the
-#'   calibrated constant identically.
-#'
-#'   \code{beta_spike_sd} was raised to 0.1 alongside it, for consistency of the
-#'   spike width across the two coefficient blocks. Note the direct evidence
-#'   above concerns \code{spike_sd} only: it governs the block coefficients that
-#'   drive detection, whereas \code{beta_spike_sd} governs \code{betaX}, and no
-#'   equivalent false-alarm study was run for the covariate side.
+#' @param spike_sd,slab_sd,slab_pi_a,slab_pi_b Parameters for the shift mixture prior.
+#'   \code{spike_sd} and \code{slab_sd} give the standard deviations of the
+#'   narrow and wide components. For Laplace components, the model converts
+#'   each standard deviation to a scale by dividing by \code{sqrt(2)}.
+#'   \code{slab_pi_a} and \code{slab_pi_b} set the two shape parameters of
+#'   the beta prior on the probability of the wider component.
 #'
 #' @return A list with components:
 #'   \itemize{
@@ -847,10 +700,11 @@
 #'       \code{lambda_iq2} (final, matching the returned fit), \code{lambda_iq2_next}
 #'       (the update the last iteration proposed), \code{Sbar}, \code{converged},
 #'       \code{n_iter}, \code{lp_tol} (the \code{iq_em_lp_tol} used), \code{note}, and
-#'       \code{trace} -- a data frame with one row per
-#'       EM iteration recording \code{lambda_iq2}, \code{lambda_iq}, \code{Sbar},
-#'       \code{lambda_iq2_next}, \code{rel_change}, \code{warm_status}, \code{lp17}
-#'       (Eq. 17 recomputed at the step's solution) and \code{lp17_gain}.
+#'       \code{trace}, a data frame with one row per EM step. It records
+#'       the current and proposed weights, estimated differences and restart status.
+#'       The \code{lp17} column records the penalized log posterior at the fitted
+#'       coefficients. The \code{lp_cd} column adds the normalization term used
+#'       for stopping. Their changes are \code{lp17_gain} and \code{lp_cd_gain}.
 #'   }
 #'
 #' @references
@@ -914,8 +768,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
                         beta_slab_pi_a = 1, beta_slab_pi_b = 1,
                         spike_sd = 0.1, slab_sd = 2.0,
                         slab_pi_a = 1, slab_pi_b = 1,
-                        # arguments new in the experimental build, kept last so that
-                        # positional calls written for 0.6.5 bind unchanged
+                        # Keep trailing options in place for positional calls.
                         iq_smooth = 1e-4,
                         iq_em_lp_tol = 1e-2,
                         iq_em_warm_jitter = c(0.01, 0.02, 0.05),
@@ -1041,11 +894,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
 
       real<lower=0> lambda_nc;         // non-crossing penalty weight
 
-      // Interquantile (fused lasso) shrinkage: SQUARED penalty weight.
-      // Convention matches lambda_lasso2 / lambda_beta2: the stored quantity is
-      // lambda^2 and the Laplace rate applied to |gamma[q]-gamma[q-1]| is its
-      // square root. Held fixed within a fit; when adaptive_iq = 1 the value is
-      // updated between fits by the EM recursion in getModel() (see .bbq_iq_em_step).
+      // lambda_iq2 stores the squared penalty weight. Use its square root
+      // within a fit. If adaptive_iq is enabled, R updates it between fits.
       real<lower=0> lambda_iq2;        // SQUARED L1 fusion weight on adjacent-quantile differences
       real<lower=0> iq_smooth2;        // squared smoothing constant of the absolute value in the IQ penalty
 
@@ -1083,14 +933,14 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       matrix[m-1, r] w_iq_gamma;
       matrix[m-1, p_slope] w_iq_beta;
 
-      // AR(1) error, Eq. (1): xi_{q,t} = phi_q xi_{q,t-1} + epsilon_{q,t},
+      // AR(1) errors satisfy xi_{q,t} = phi_q xi_{q,t-1} + epsilon_{q,t}.
       // phi_q = 2 / (1 + exp(-varphi_q)) - 1 (Jones 1980)
       int<lower=0, upper=1> ar1;
       int<lower=0, upper=1> phi_adaptive;   // 1 = adaptive LASSO on varphi_q; 0 = uniform (no prior term)
       real<lower=0> lambda_phi2_a;
       real<lower=0> lambda_phi2_b;
 
-      // 1 = Q is the m x m identity matrix; 0 = quantile kernel of Eq. (9)
+      // Use the identity matrix for Q if set to 1, or the quantile kernel if 0.
       int<lower=0, upper=1> Q_identity;
 
       // AR(1) lag taken from outside the fitted rows (cross-validation folds, whose rows
@@ -1174,8 +1024,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         }
       }
 
-      // IQ shrinkage weights are now data-driven (passed as w_iq_gamma, w_iq_beta)
-      // Computed from pilot quantile regression estimates in R
+      // R supplies the interquantile weights from separate pilot fits.
   }
 
   parameters {
@@ -1186,22 +1035,16 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       // H-coefficients
       matrix[m, r] gamma;
 
-      // Hierarchy latents exist only for the prior that uses them (size 0 otherwise),
-      // so the Hessian is over the active parameters only.
-      // 0.6.8: the normal-scale latents (sigma2_*) of the LASSO-type hierarchies are
-      // INTEGRATED OUT (their joint mode does not exist: the density is unbounded as a
-      // scale -> 0 with its coefficients); the MAP is taken on the marginal prior. Only
-      // the local rates of the adaptive LASSO and the block mixers of the heterogeneous
-      // group LASSO remain as parameters.
+      // Integrate out the local normal variances. Keep the local adaptive
+      // rates or the shared group rates as parameters when the prior uses them.
       // Local adaptive shrinkage rates for beta adaptive lasso
       matrix<lower=0>[m, px * (prior_beta_code == 6)] lambda2_beta_local;
 
       // Local adaptive shrinkage rates for adaptive lasso
       matrix<lower=0>[m, r * (prior_code == 5)] lambda2_gamma_local;
 
-      // 0.6.9: the global rates and the mixing weights exist only for the priors that use
-      // them (length 1) and are absent otherwise (length 0), so no unidentified parameter
-      // is left in the Hessian. Stan names them lambda_lasso2[1], pi_slab[1], ...
+      // Inactive rates and mixing weights have length zero. Stan indexes an
+      // active scalar stored as a vector with [1], including lambda_lasso2[1].
       // Global beta shrinkage rate (learned when adaptive_beta = 1; betaX LASSO-type priors)
       vector<lower=0>[(px > 0 && adaptive_beta == 1 && (prior_beta_code == 2 || prior_beta_code == 4 || prior_beta_code == 5)) ? 1 : 0] lambda_beta2;
 
@@ -1215,8 +1058,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       // Group-level mixer for beta hetero group lasso
       vector<lower=0>[px * (prior_beta_code == 5)] omega_beta_group;
 
-      // Shared Laplace rate for the heterogeneous group LASSO (Appendix A)
-      // One per time block (consistent with group lasso grouping)
+      // One shared Laplace rate per time block for the heterogeneous group LASSO.
       vector<lower=0>[r * (prior_code == 4)] omega_group;
 
       // jitter variable (only when jittering = 1)
@@ -1268,9 +1110,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       // AR(1) prior. Adaptive LASSO in the Park & Casella (2008) form:
       // varphi_q | omega_q^2 ~ N(0, omega_q^2), omega_q^2 | lambda_{phi,q} ~ Exp(lambda_{phi,q}^2 / 2),
       // lambda_{phi,q}^2 ~ Gamma(a, b); omega_q^2 integrated out -> Laplace with rate lambda_{phi,q}.
-      // Uniform: phi_q ~ Uniform(-1, 1) on phi_q itself (Chen et al. 2026). Its density is
-      // constant on (-1, 1), so it adds nothing to the target, and the MAP of phi_q is the
-      // maximizer over (-1, 1); varphi_q is only the device that keeps phi_q inside (-1, 1).
+      // The uniform option adds no term to the target. The transformation
+      // of varphi_q keeps phi_q between -1 and 1.
       if (ar1 == 1 && phi_adaptive == 1) {
         for (q in 1:m) {
           lambda_phi2[q] ~ gamma(lambda_phi2_a, lambda_phi2_b);
@@ -1300,9 +1141,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
             }
           }
         } else if (prior_beta_code == 6) {
-          // adaptive lasso on the slopes: local rates with the gamma hyperprior
-          // directly (Leng, Tran & Nott 2014, Eq. 7); no global rate in this branch;
-          // the normal scale is integrated out -> Laplace with rate sqrt(lambda2_local)
+          // Adaptive LASSO gives each slope a separate rate sqrt(lambda2_local).
+          // Each squared rate has its own gamma prior.
           for (j in 1:m) {
             for (i in 1:px) {
               lambda2_beta_local[j, i] ~ gamma(lambda_beta2_a, lambda_beta2_b);
@@ -1356,8 +1196,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       }
 
       // ----- Fitted values and errors, one row per day and one column per quantile level -----
-      // Eq. (1): xi_{q,t} = y_t - eta_{q,t}. XI_LAG holds xi_{q,t-1}: xi_{q,0} = 0, or the
-      // previous day from the full series when has_prev = 1
+      // Store the lagged residuals in XI_LAG, using zero at the first observation.
+      // When has_prev = 1, take the previous observation from the full series.
       matrix[m, pr] COEF = append_col(beta, gamma);
       matrix[n, m] ETA = Z * COEF' + rep_matrix(eta_offset, m);
       matrix[n, m] XI = rep_matrix(y_eff, m) - ETA;
@@ -1371,7 +1211,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       // ----- Score-based likelihood using Z = [X | H] with logit smoothing -----
       {
         if ((p + r) > 0) {
-          // Eq. (13): psi_{q,t} from epsilon_{q,t} = xi_{q,t} - phi_q xi_{q,t-1}
+          // Compute the score using the innovation xi_{q,t} - phi_q xi_{q,t-1}.
           matrix[n, m] EPS = XI - diag_post_multiply(XI_LAG, phi);
           matrix[n, m] PSI;
           for (q in 1:m)
@@ -1401,11 +1241,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       // ----- Priors on gamma (H-coefficients) -----
       if (r > 0) {
 
-        // Determine effective lambda_lasso2 value for lasso-type priors.
-        // Global rate lambda^2 with its gamma hyperprior (Park & Casella 2008, Sec. 3.2):
-        // used by the LASSO, group LASSO and heterogeneous group LASSO. The adaptive
-        // LASSO (code 5) has no global rate: each local rate carries the gamma
-        // hyperprior directly (Leng, Tran & Nott 2014, Eq. 7) -- Appendix B.
+        // The LASSO and both group LASSO options share a global rate.
+        // The adaptive LASSO assigns a separate rate to each coefficient.
         real lambda_lasso2_eff;
         if (prior_code != 3 && prior_code != 5 && prior_code != 6) {
           if (adaptive_gamma == 1) {
@@ -1418,7 +1255,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
           lambda_lasso2_eff = lambda_lasso2_fixed;
         }
 
-        // 1 = group lasso: marginal of the Kyung et al. (2010) hierarchy (6),
+        // 1 = group LASSO with the group variance integrated out (Kyung et al. 2010).
         //     sigma2_j ~ Gamma((m+1)/2, lambda^2/2), gamma_j | sigma2_j ~ N_m(0, sigma2_j I):
         //     p(gamma_j) = lambda^m 2^{-(m+1)/2} (2 pi)^{-(m-1)/2} / Gamma((m+1)/2) exp(-lambda ||gamma_j||_2).
         //     The norm is smoothed with the IQ constant (exact when iq_smooth2 = 0).
@@ -1437,10 +1274,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
             }
           }
 
-        // 5 = adaptive lasso with coefficient-specific local rates, each with the
-        //     conjugate gamma hyperprior Gamma(a, b) of Leng, Tran & Nott (2014), Eq. (7)
-        //     (their r = a, delta = b); no global rate in this branch (Appendix B).
-        //     The normal scale is integrated out: gamma_qj | lambda2_qj ~ Laplace(rate sqrt(lambda2_qj)).
+        // 5 = adaptive LASSO. Each coefficient has a Laplace prior with
+        // rate sqrt(lambda2_local) and a gamma prior on its squared rate.
         } else if (prior_code == 5) {
           for (j in 1:m) {
             for (i in 1:r) {
@@ -1462,8 +1297,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
             }
           }
 
-        // 4 = heterogeneous group LASSO (Appendix A).
-        // omega_group is the Laplace rate itself. Only local variances are integrated out.
+        // 4 = heterogeneous group LASSO. Each block shares the Laplace rate
+        // omega_group. Integrate out only the local variances.
         } else if (prior_code == 4) {
           for (i in 1:r) {
             omega_group[i] ~ inv_gamma(m + 0.5, lambda_lasso2_eff / 4.0);
@@ -1472,17 +1307,13 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
             }
           }
 
-        // 6 = spike-and-slab LASSO (Laplace spike + Laplace slab; Rockova & George 2018).
-        // The Laplace spike contributes zero curvature away from 0, so the Laplace-
-        // approximation posterior variance is driven by the likelihood (honest) rather
-        // than a tiny prior variance -- avoids the near-Dirac Gaussian-spike degeneracy.
+        // 6 = mixture of a narrow and a wide Laplace distribution (Rockova & George 2018).
         } else if (prior_code == 6) {
           pi_slab[1] ~ beta(slab_pi_a, slab_pi_b);
           for (j in 1:m) {
             for (i in 1:r) {
-              // Appendix B writes the components as Laplace(0, sigma^2) with sigma^2 a
-              // VARIANCE; Stan's double_exponential takes the scale b, Var = 2 b^2,
-              // so b = sigma / sqrt(2) (author's alignment ruling, 2026-09-04).
+              // Convert standard deviations to Laplace scales.
+              // A Laplace distribution with scale b has variance 2 * b^2.
               target += log_mix(
                 pi_slab[1],
                 double_exponential_lpdf(gamma[j, i] | 0, slab_sd / sqrt2()),
@@ -1493,13 +1324,12 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         }
       }
 
-      // ---- Non-crossing penalty, Eq. (14), on the conditional quantile ----
-      // Q_{tau_q}(t) = eta_{q,t} + phi_q xi_{q,t-1}, xi_{q,0} = 0 (= eta_{q,t} without AR(1))
+      // Apply the crossing penalty to conditional quantiles including the AR(1) term.
       {
         real pen = 0;
         matrix[n, m] QT = ETA + diag_post_multiply(XI_LAG, phi);
 
-        // Non-crossing penalty: penalize negative derivatives
+        // Penalize the negative part of the slope between adjacent quantile levels.
         for (q in 1:(m-1))
           pen += sum(fmax(0, -(QT[, q + 1] - QT[, q]) / dtau[q]));
 
@@ -1507,9 +1337,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         target += - lambda_nc * pen;
       }
 
-      // ---- Interquantile (fused lasso) shrinkage penalty ----
-      // Penalizes |coef[q] - coef[q-1]| with IQ weights (more shrinkage at outer quantiles)
-      // Applied to gamma and betaX slopes (NOT the intercept beta0)
+      // Use the pilot weights to shrink adjacent differences in gamma and betaX.
+      // Exclude the intercept from this penalty.
       {
         // Effective IQ penalty weight is the SQUARE ROOT of lambda_iq2, mirroring
         // the lambda_lasso2 convention where the stored quantity is lambda^2 and
@@ -1740,13 +1569,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
   }
 
 
-  # Pilot-scale start for the EM (default since 0.6.3). Appendix C's fixed point
-  # (C.9), lambda = r(m-1)^2 / sum_k w_k E|d_k|, evaluated at the pilot fit: with the
-  # adaptive weights w_k = 1/|d_k^pilot| the sum equals the number of penalized
-  # differences N = r(m-1) (+ p_slope(m-1)), so the start is lambda = N, i.e.
-  # lambda_iq2 = N^2. This is the analogue of Park & Casella (2008, Sec. 3.1), who
-  # start their marginal-likelihood EM at the fixed point evaluated with least-squares
-  # estimates. Without the EM, NULL falls back to the pre-0.6.3 default of 1.
+  # Start adaptive updates at the squared number of penalized differences.
+  # Use 1 for a fixed weight or when there are no penalized differences.
   if (is.null(lambda_iq2)) {
     N0 <- .bbq_iq_n_diff(r, p_slope, m)
     lambda_iq2 <- if (isTRUE(adaptive_iq) && N0 > 0L) as.numeric(N0)^2 else 1
@@ -1941,8 +1765,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
         eta <- eta + H %*% t(gm)
       }
       eta <- eta + offset
-      # With the AR(1) error, the tau_q-quantile of y_t is the conditional quantile
-      # Q_{tau_q}(t) = eta_{q,t} + phi_q xi_{q,t-1}, xi_{q,0} = 0 (Eq. 1), not eta_{q,t}.
+      # For AR(1) errors, include phi_q times the lagged residual in the fitted quantile.
       if (isTRUE(ar1)) {
         vp <- par_vec[sprintf("varphi[%d]", seq_len(m))]
         if (all(is.finite(vp))) {
@@ -2009,10 +1832,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     arr
   }
 
-  # Helper: generate Laplace-approximation samples from the MAP fit. The Hessian
-  # from rstan::optimizing() is on the UNCONSTRAINED scale (k x k, raw parameters
-  # only). The eta-relevant parameters are the intercept beta0, user slopes betaX,
-  # and the change-point effects gamma; the baseline lives entirely in beta0.
+  # The MAP Hessian is on the unconstrained scale. Keep the joint covariance
+  # for the intercepts, slopes, shifts and optional AR(1) parameters.
   generate_laplace_samples <- function(par_map, hessian, n_samples, seed_val) {
     if (!is.null(seed_val)) set.seed(seed_val)
 
@@ -2156,8 +1977,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     if (!is.null(draws$beta)) map_fit$par$beta <- apply(draws$beta, c(2, 3), median)
     if (!is.null(draws$gamma)) map_fit$par$gamma <- apply(draws$gamma, c(2, 3), median)
     map_fit$estimator <- "posterior_median"
-    # Posterior medians of EVERY parameter, Stan-named, so that the EM monitor
-    # (Eq. 17 at the point estimate) is available for this method as well.
+    # Use the posterior medians for all parameters in the EM trace.
     map_fit$par_vec <- tryCatch({
       sm_ <- rstan::summary(fit)$summary
       v <- stats::setNames(sm_[, "50%"], rownames(sm_)); v[names(v) != "lp__"]
@@ -2202,7 +2022,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     )
 
   # ------------------------------------------------------------------
-  # fit_method = "map": MAP estimators, Laplacian approximation draws
+  # For MAP estimates, draw from the Laplace approximation or use the NUTS fallback.
   # ------------------------------------------------------------------
   } else if (fit_method == "map") {
     opt_args <- list(
@@ -2297,13 +2117,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     for (s in seq_len(iq_em_max_iter)) {
       stan_data$lambda_iq2 <- cur
       warm <- NULL
-      # One chain (author's ruling 2026-09-04): the pilot initialization of Sec. 2.4
-      # starts the iterations once; every step after the first starts the optimizer at
-      # the previous step's full MAP (coefficients AND every hierarchy latent; since 0.6.9
-      # the global rates and mixing weights are length-0/1 vectors named with brackets).
-      # Applies to "map" (named vector, as_vector = TRUE) and to
-      # the MAP stage of "map_mcmc" (list, as_vector = FALSE). Zero-length blocks
-      # (px = 0 or r = 0) are skipped.
+      # Initialize each MAP refit from the previous solution, including active
+      # hierarchy parameters. Support both named vectors and lists from RStan.
       if (s > 1L && fit_method %in% c("map", "map_mcmc") && !is.null(res)) {
         pv <- res$map$par
         if (is.list(pv)) {
@@ -2325,9 +2140,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
           if (!length(warm)) warm <- NULL
         }
       }
-      # No per-step optimizer cap: a capped fit is not at its optimum, so Sbar from
-      # it is meaningless and the chain oscillates (lp_test 2026-09-04). Every step
-      # runs the optimizer to its own stopping rule.
+      # By default the optimizer uses its own stopping rule for each refit.
       res <- run_one_fit(stan_data, warm = warm, inner_iter = iq_em_inner_iter)
       warm_status <- if (is.null(warm)) "start" else "moved"
       if (!is.null(warm)) {
@@ -2369,17 +2182,12 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
       nxt <- .bbq_iq_em_step(cur, Sbar, n_iq_diff, step = iq_em_mode)
       rel <- if (is.finite(nxt)) abs(nxt - cur) / max(cur, .Machine$double.eps) else NA_real_
 
-      # Monitor (author's ruling 2026-09-04): exactly Eq. (17), recomputed in R
-      # from the returned coefficients at this step's lambda; and its gain over
-      # the previous step of the chain. Nothing else is compared.
+      # Track the penalized log posterior and its change from the previous fit.
       lp17_obj <- tryCatch(.bbq_lp17(res$map$par_vec, stan_data), error = function(e) NULL)
       lp17 <- if (!is.null(lp17_obj) && is.finite(lp17_obj$total)) lp17_obj$total else NA_real_
       lp17_gain <- if (!is.null(tr) && is.finite(lp17) && is.finite(tr$lp17[nrow(tr)])) lp17 - tr$lp17[nrow(tr)] else NA_real_
-      # Complete-data log posterior (author's ruling 2026-09-04, late): the EM's objective
-      # is Eq. (17) plus the normalizing term N log lambda_iq of the fused prior
-      # (Appendix C, Eq. C.1), constant within a fit, decisive across EM steps. Its gain
-      # vanishes at the EM fixed point (-P + N/lambda = 0 with P = Sbar); this is the
-      # stopping rule. Eq. (17) alone is kept in the trace for reference.
+      # Include the normalization term N log(lambda) when comparing fits
+      # at different penalty weights. It is constant within any one fit.
       lp_cd <- if (is.finite(lp17)) lp17 + n_iq_diff * log(sqrt(lam_used)) else NA_real_
       lp_cd_gain <- if (!is.null(tr) && is.finite(lp_cd) && is.finite(tr$lp_cd[nrow(tr)])) lp_cd - tr$lp_cd[nrow(tr)] else NA_real_
       tr <- rbind(tr, data.frame(
@@ -2401,10 +2209,8 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
           s, format(Sbar), lam_used)
         break
       }
-      # The only convergence rule (author's ruling 2026-09-04/05): the complete-data log
-      # posterior lp_cd has stopped gaining along the chain -- relative change below
-      # iq_em_lp_tol (default 1e-2), guarded by max(1, |lp_cd|). The other exits are a
-      # non-finite update (above) and iq_em_max_iter.
+      # Compare the absolute change with the tolerance scaled by the previous
+      # objective magnitude, using 1 as the minimum scale.
       if (is.finite(lp_cd_gain) && abs(lp_cd_gain) < iq_em_lp_tol * max(1, abs(tr$lp_cd[nrow(tr)] - lp_cd_gain))) {
         converged <- TRUE
         stop_reason <- "lp_gain"

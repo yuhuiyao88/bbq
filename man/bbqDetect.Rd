@@ -26,12 +26,12 @@ bbqDetect(
 \item{FAP0}{Nominal false alarm probability.}
 
 \item{signal_position}{How the change-point is placed within each OOC block:
-\code{"score"} (default, Eq. 25), \code{"first"}, \code{"last"},
+\code{"score"} (default), \code{"first"}, \code{"last"},
 \code{"middle"}, \code{"max_deviation"} or \code{"pinball"}; see
 \code{\link{detectChangepoints_gamma}}. It does not change which blocks or
 cells are flagged.}
 
-\item{statistic}{\code{"ui"} (default): the block UI rule of Section 3.
+\item{statistic}{Use \code{"ui"} (default) for the block union-intersection test.
 \code{c("ui", "marginal_ci")} also returns, in \code{$marginal_ci}, the rule of
 Chen et al. (2026): each \eqn{\gamma_{q,j}} is flagged when its central
 \eqn{1 - FAP_0} posterior interval excludes 0.}
@@ -43,12 +43,12 @@ The \code{detectChangepoints_gamma} result. The OOC blocks are
   points \code{$detected_blocks$signal_obs}.
 }
 \description{
-Section 3 of the manuscript: posterior decorrelation (Eq. 20), the block UI
-statistic with its posterior probability and charting constant (Eq. 21) on
-the quantile basis and on the QSS basis (median and IQR shifts, Eqs. 23-24),
-unadjusted block decisions at \eqn{FAP_0}, cell signals within OOC blocks at
-the block constant, and localization within each OOC block by the score
-criterion of Eq. (25) by default. Calls \code{\link{detectChangepoints_gamma}} with
+Decorrelate the estimated block shifts and test each block for changes
+in the fitted quantiles and in the median and interquartile range (QSS).
+By default, the union-intersection test flags a block when its largest
+absolute standardized shift exceeds the block threshold. The score
+criterion estimates the change time within each flagged block.
+Calls \code{\link{detectChangepoints_gamma}} with
 \code{basis = c("quantile", "qss")}, \code{statistic = "ui"} and
 \code{adjust = "raw"}.
 }

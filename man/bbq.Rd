@@ -90,37 +90,37 @@ bbq(
 
 \item{w}{Warm-up period.}
 
-\item{prior}{Prior on the shift coefficients (Section 2.3, Appendix B).}
+\item{prior}{Prior on the block shift coefficients.}
 
 \item{pattern}{\code{"sustained"} or \code{"isolated"} (see \code{\link{bbqDesign}}).}
 
-\item{lambda_iq}{Grid of interquantile weights \eqn{\lambda_{iq}} of Eq. (15).
+\item{lambda_iq}{Grid of interquantile weights \eqn{\lambda_{iq}}.
 Passed to \code{getModel} as \code{lambda_iq2 = lambda_iq^2}, since
 \code{getModel} applies the square root of \code{lambda_iq2}.}
 
-\item{shrinkage}{Grid of the prior-specific shrinkage hyperparameter; the
-Section 4 grid for \code{prior} when \code{NULL}.}
+\item{shrinkage}{Candidate shrinkage values. Use \code{NULL} for the default
+grid for the chosen prior. The values set the spike standard deviation
+for spike-and-slab priors and the gamma rate for LASSO priors.}
 
-\item{lambda_nc}{Non-crossing weight \eqn{\lambda_{nc}} of Eq. (14).}
+\item{lambda_nc}{Weight \eqn{\lambda_{nc}} for the non-crossing penalty.}
 
 \item{FAP0}{Nominal false alarm probability.}
 
-\item{n_draws}{Number of Laplace posterior draws \eqn{S}. The default 20000 is the
-number used in the simulation study: the decorrelation of Eq. (20) uses a
-covariance estimated from these draws, and fewer draws inflate the false alarm
-probability above its nominal level.}
+\item{n_draws}{Number of Laplace draws (default 20000). The detection
+step uses these draws to estimate the covariance of the block shifts.
+Using fewer draws can make this estimate less precise.}
 
 \item{seed}{Random seed.}
 
 \item{verbose}{Print progress.}
 
 \item{signal_position}{How the change-point is placed within each OOC block:
-\code{"score"} (default, Eq. 25), \code{"first"}, \code{"last"},
+\code{"score"} (default), \code{"first"}, \code{"last"},
 \code{"middle"}, \code{"max_deviation"} or \code{"pinball"}; see
 \code{\link{detectChangepoints_gamma}}. It does not change which blocks or
 cells are flagged.}
 
-\item{statistic}{\code{"ui"} (default): the block UI rule of Section 3.
+\item{statistic}{Use \code{"ui"} (default) for the block union-intersection test.
 \code{c("ui", "marginal_ci")} also returns, in \code{$marginal_ci}, the rule of
 Chen et al. (2026): each \eqn{\gamma_{q,j}} is flagged when its central
 \eqn{1 - FAP_0} posterior interval excludes 0.}
@@ -134,19 +134,18 @@ an argument here except those set from this function's own arguments:
 (\code{prior}); and the tuning-fit settings that \code{\link{cv_copss_grid}} fixes
 (\code{fit_method = "map"}, \code{map_hessian}, \code{laplace_n_samples}).}
 
-\item{lambda_lasso2_a, lambda_lasso2_b}{Shape \eqn{a_\lambda} and rate \eqn{b_\lambda}
-of the Gamma hyperprior on \eqn{\lambda^2} for the LASSO-type priors (Appendix B).
-Defaults 1 and 0.05.}
+\item{lambda_lasso2_a, lambda_lasso2_b}{Shape and rate of the gamma prior on \eqn{\lambda^2}
+for LASSO priors. The defaults are 1 and 0.05.}
 
-\item{spike_sd, slab_sd}{Standard deviations \eqn{\sigma_{spike}} and \eqn{\sigma_{slab}}
-of the spike and slab components (spike-and-slab and spike-and-slab LASSO priors,
-Eq. 16). Defaults 0.1 and 2.}
+\item{spike_sd, slab_sd}{Standard deviations of the spike and slab components.
+The defaults are 0.1 for the spike and 2 for the slab.}
 
 \item{slab_pi_a, slab_pi_b}{Shape parameters \eqn{a_\pi, b_\pi} of the Beta prior on
 the mixing weight \eqn{\pi_{slab}}. Defaults 1 and 1.}
 
-\item{ar1}{\code{FALSE} (default): i.i.d. errors. \code{TRUE}: the AR(1) error of Eq. (1),
-one coefficient \eqn{\phi_q} per quantile level (see \code{\link{getModel}}).}
+\item{ar1}{Use independent errors by default. Set \code{TRUE} to fit
+an AR(1) error model with one coefficient \eqn{\phi_q} per quantile
+(see \code{\link{getModel}}).}
 
 \item{lambda_phi2_a, lambda_phi2_b}{Shape \eqn{a_{\lambda_\varphi}} and rate
 \eqn{b_{\lambda_\varphi}} of the Gamma hyperprior on \eqn{\lambda_{\varphi,q}^2}
@@ -155,8 +154,8 @@ The prior-specific hyperparameter tuned by \code{shrinkage} (\code{spike_sd} for
 the spike-type priors, \code{lambda_lasso2_b} for the LASSO-type priors) takes its
 values from the grid; the others are held at the values given here.}
 
-\item{Q_identity}{\code{FALSE} (default): the quantile kernel \eqn{Q} of Eq. (9).
-\code{TRUE}: \eqn{Q} is the identity matrix.}
+\item{Q_identity}{Use the quantile kernel \eqn{Q} by default. Set
+\code{TRUE} to use the identity matrix.}
 
 \item{prior_phi}{Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}: \code{"adaptive_lasso"}
 (default; Leng, Tran and Nott 2014, one rate per quantile level) or \code{"uniform"}
@@ -186,9 +185,8 @@ A list with \code{cv} (the tuning table), \code{fit}, \code{detection},
   shrinkage, \code{lambda_nc}, \code{FAP0}).
 }
 \description{
-Runs the manuscript workflow end to end: \code{\link{bbqTune}} over the
-Section 4 grid, \code{\link{bbqFit}} on the full series at the selected
-configuration, and \code{\link{bbqDetect}}.
+Use \code{\link{bbqTune}} to choose penalty settings, fit the full series
+with \code{\link{bbqFit}}, then locate changes with \code{\link{bbqDetect}}.
 }
 \examples{
 \donttest{

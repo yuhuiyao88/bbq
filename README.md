@@ -1,111 +1,94 @@
-# BBQ: Bayesian bi-aspect quantile change-point detection for retrospective (Phase I) monitoring
+# bbq
 
-Bayesian bi-aspect quantile (BBQ) change-point detection for retrospective
-(Phase I) monitoring of individual autocorrelated observations, as described in
-the manuscript *A Bayesian Bi-aspect Quantile Change-Point Detection Method for
-Retrospective Location and Scale in Individual Autocorrelated Data*.
+Use `bbq` to find when the center or spread of a time series changed.
+It fits the lower quartile, median and upper quartile together. It uses
+the first `w` observations as a reference, checks the remaining observations
+in blocks of length `l`, and estimates a change time within each flagged block.
 
-The three quantile levels (0.25, 0.50, 0.75) are modeled jointly by Bayesian
-multiple quantile regression with a block shift design, a smoothed score
-likelihood, non-crossing and interquantile penalties, and a sparsity-inducing
-prior on the shift coefficients. The posterior is summarized by its mode and a
-Hessian-based Laplace approximation. Decorrelated union-intersection statistics
-then flag shifted blocks on the quantile (Q) basis and on the location (median)
-and scale (IQR) basis (QSS), each change is localized within its block, and the
-cells responsible are identified.
-
-## Posterior draws after MAP
-
-When the negative Hessian is positive definite, `bbqFit()` uses Laplace
-draws. It retries a failed Hessian check once with Richardson extrapolation.
-If the curvature is still indefinite, Stan NUTS starts at the same MAP and
-adapts its own metric. No second optimization is required. This fallback
-affects only uncertainty propagation. MAP-only fits with `map_hessian = FALSE`
-still skip all draws.
-
-The fallback sets `fit$fit_method` to `"map_mcmc"` and
-`fit$map$hessian_method` to `"indefinite"`. Use `bbqDetect(fit, ...)` and
-`getEta(fit)` as usual. Inspect `fit$map$nuts` and Stan's warnings before
-using a result. For direct access to the shift draws, use
-`rstan::extract(fit$fit, pars = "gamma")$gamma` on a fallback fit.
-`fit$laplace_samples` is empty in that case. The existing MCMC settings
-determine the draw count, with `chains * (iter - warmup)` retained.
-One chain cannot establish between-chain convergence.
-
-## Installation
+## Install
 
 ```r
-# install.packages("remotes")
+# Run install.packages("remotes") first if needed.
 remotes::install_github("yuhuiyao88/bbq")
+library(bbq)
 ```
 
-The package compiles its Stan model on first use in each R session (a few minutes).
+The first fit compiles a Stan model and needs a working C++ toolchain.
+Install `ggplot2` to use the plotting functions.
 
-## The manuscript workflow
+## Find a change
 
-| Manuscript | Function |
-|---|---|
-| Sec. 2.1, design shift matrix | `bbqDesign()` |
-| Sec. 2.5, order-preserved cross-validation (Eq. 18) over the Sec. 4 grid | `bbqTune()` |
-| Secs. 2.2-2.4, MAP fit with Laplace draws (Eqs. 5-17) | `bbqFit()` |
-| Sec. 3, decorrelated UI detection and localization (Eqs. 20-25) | `bbqDetect()` |
-| Steps 1-6 end to end | `bbq()` |
-| Figures 6-8 | `plotQuantileProcess()`, `plotQSSProcess()`, `plotGammaHeatmap()` |
+This example creates 240 observations with a higher mean starting at
+observation 161. The first 40 observations form the reference period.
+The next 200 observations form ten blocks of 20.
 
 ```r
-library(bbq)   # the Stan model compiles on the first fit of each session
+set.seed(42)
+y <- rnorm(240)
+y[161:240] <- y[161:240] + 1.5
 
-# Synthetic AR(1) series generated as in the reference setting P05 of
-# Section 4.1: phi = 0.5, T = 365, l = 30, w = 30, stationary start, scaled to
-# unit marginal variance, and a location shift of 1.0002 in the innovations
-# (total-variation distance 0.383) from observation 292 = 0.8 T onward.
-set.seed(2026)
-n <- 365; phi <- 0.5; ar_sd <- 1 / sqrt(1 - phi^2)
-s <- rnorm(n); s[292:n] <- s[292:n] + 1.0002
-y <- numeric(n); y[1] <- rnorm(1, 0, ar_sd)
-for (t in 2:n) y[t] <- phi * y[t - 1] + s[t]
-y <- y / ar_sd
+out <- bbq(y, l = 20, w = 40, prior = "spike_slab_lasso")
+out$settings[c("lambda_iq", "shrinkage")]
 
-# End to end (Steps 1-6): cross-validation over the Section 4 grid, refit of
-# the selected configuration on all T observations, and detection, with the
-# AR(1) error (ar1 = TRUE) and the post-LASSO pilot for the Eq. (12) bandwidth.
-out <- bbq(y, l = 30, w = 30, prior = "spike_slab_lasso",
-           ar1 = TRUE, bw_pilot = "post_lasso")
-out$settings[c("lambda_iq", "shrinkage")]   # selected by Eq. (18): lambda_iq = 10, spike sd = 0.1
 det <- out$detection
-det$tests$qss$ui$raw                        # OOC blocks on the QSS basis (Eq. 21): 10
-det$tests$qss$ui$cells$raw[, det$tests$qss$ui$raw, drop = FALSE]   # location cell only
-det$detected_blocks$signal_obs[det$tests$qss$ui$raw]               # localized change-point (Eq. 25): 303
-det$tests$qss$overall_ui_p                  # overall UI p-value (Eq. 22): 0.042
+blocks <- det$tests$qss$ui$raw
+blocks
+det$detected_blocks$signal_obs[blocks]
+det$tests$qss$ui$cells$raw[, blocks, drop = FALSE]
+```
 
-# Figures 6-8 for the QSS basis
+`blocks` contains block numbers. The entries in `signal_obs` are
+observation numbers. The rows of the cell matrix show whether the
+median (location) or interquartile range (spread) triggered the signal.
+An empty set of blocks means the selected rule found no change.
+For shifts in the individual quantiles, inspect `det$tests$quantile$ui$raw`.
+
+```r
 plotQuantileProcess(out$fit, detection = det, basis = "qss")
 plotQSSProcess(out$fit, detection = det)
 plotGammaHeatmap(out$fit, detection = det, basis = "qss")
 ```
 
-The same steps one at a time; `bbqTune` sorts the grid by validation loss, so
-row 1 is the selected configuration, and the results are identical to `bbq()`:
+## Run individual steps
+
+| Function | What it does |
+| --- | --- |
+| `bbqDesign()` | Builds the block indicators for sustained or isolated shifts. |
+| `bbqTune()` | Compares penalty settings on odd and even observations. The first row has the lowest validation loss. |
+| `bbqFit()` | Fits the full series at the chosen settings. |
+| `bbqDetect()` | Flags blocks, identifies the affected quantities and estimates change times. |
+
+Set `ar1 = TRUE` to allow first-order dependence. Use the same setting
+in tuning and fitting. By default, the model assumes independent errors.
 
 ```r
-cv  <- bbqTune(y, l = 30, w = 30, prior = "spike_slab_lasso",
-               ar1 = TRUE, bw_pilot = "post_lasso")
-fit <- bbqFit(y, l = 30, w = 30, prior = "spike_slab_lasso",
-              lambda_iq = cv$lambda_iq[1], shrinkage = cv[[attr(cv, "shrinkage_arg")]][1],
-              ar1 = TRUE, bw_pilot = "post_lasso")
-det <- bbqDetect(fit, l = 30, w = 30)
+cv <- bbqTune(y, l = 20, w = 40, prior = "spike_slab_lasso")
+fit <- bbqFit(y, l = 20, w = 40, prior = "spike_slab_lasso",
+              lambda_iq = cv$lambda_iq[1],
+              shrinkage = cv[[attr(cv, "shrinkage_arg")]][1])
+det <- bbqDetect(fit, l = 20, w = 40)
 ```
 
-Blocks 9 and 10 cover observations 271-300 and 301-330. The shift starts at
-observation 292, near the end of block 9; it is flagged in block 10 and
-localized at observation 303. The selected configuration and the localized
-point can differ slightly across platforms and Stan toolchains. The end-to-end
-run takes a few minutes on a laptop, most of it the 20 cross-validation
-configurations. Without `ar1 = TRUE` the model assumes i.i.d. errors, and the
-default `bw_pilot = "v_lag"` reproduces the earlier bandwidth pilot.
+`lambda_iq` controls the penalty on differences between adjacent quantiles.
+`shrinkage` sets the spike standard deviation for the two spike-and-slab
+priors and the gamma rate for the LASSO priors.
 
-The shrinkage hyperparameter is the spike standard deviation for
-`"spike_slab"` and `"spike_slab_lasso"`, and the gamma hyperprior rate
-`b_lambda` for `"lasso"`, `"group_lasso"`, `"het_group_lasso"` and
-`"adaptive_lasso"`. `lambda_iq` is the interquantile weight of Eq. (15). All
-functions take a `seed` (default 1), so repeated runs give identical results.
+## Check how posterior draws were obtained
+
+The default fit estimates the posterior mode (MAP). It uses Laplace draws
+when the negative Hessian is positive definite. If the first check fails,
+the package recomputes the Hessian once using Richardson extrapolation
+at the same estimate. If the final estimate has eigenvalues of both signs,
+Stan starts adaptive NUTS sampling at the MAP. Other unresolved curvature
+failures stop the fit. Set `map_hessian = FALSE` for a MAP fit without draws.
+
+For the NUTS fallback, `fit$fit_method` is `"map_mcmc"` and
+`fit$map$hessian_method` is `"indefinite"`. Review `fit$map$nuts` and
+Stan's warnings. The number of retained draws is
+`chains * (iter - warmup)`. A single chain cannot assess convergence
+between chains.
+
+`bbqDetect()` and `getEta()` accept either source of draws. To inspect
+the shift draws after a fallback, use
+`rstan::extract(fit$fit, pars = "gamma")$gamma`.
+In that case `fit$laplace_samples` is `NULL`.

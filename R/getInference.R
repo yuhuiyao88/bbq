@@ -1,11 +1,5 @@
-# Statistical Inference Functions for Interquantile Shrinkage Model
-#
-# Implements the Bayesian Predictive Quantile-Based Charting approach
-# as described in the BBQ methodology.
-#
-# Two types of inference:
-# 1. Predictive quantile-based inference (chi-squared tests on quantile vectors)
-# 2. Predictive distributional statistics-based inference (location, scale, skew, kurtosis)
+# Draw-based inference for fitted quantiles and their contrasts.
+# Summarize block shifts and estimate change times inside flagged blocks.
 
 
 # =============================================================================
@@ -403,7 +397,7 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
   # integrates the whole interval and no truncation correction is applied.
   #
   # Q is not observed off the grid, so it is taken to be the SAME surrogate the
-  # piecewise-uniform-density surrogate (see MONITORING_BASES_math.md):
+  # piecewise-uniform-density surrogate:
   # piecewise-uniform density between knots -- hence Q piecewise LINEAR in u --
   # with continuity-matched exponential tails, giving
   #     Q(u) = q_1 + s_1 log(u/tau_1)                  for u < tau_1,
@@ -455,11 +449,11 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
   W
 }
 
-# POSTERIOR WHITENING (Section 3.1): z_tilde = Sigma^{-1/2} cbar, the eigen-based (ZCA)
+# POSTERIOR WHITENING: z_tilde = Sigma^{-1/2} cbar, the eigen-based (ZCA)
 # inverse square root of the posterior covariance Sigma, so the cells are ~ N(0, I)
 # (independent) under H0. The cell-specific statistic is z_tilde^2 (chi-square_1):
 #   block   T^2_j = sum_{cells in block j} z_tilde^2   ~ chi-square_ncell
-#   overall T^2   = max_j T^2_j  (Section 3.2), p^{T2} = 1 - (P(chi2_ncell <= T^2))^r
+#   overall T^2   = max_j T^2_j, p^{T2} = 1 - (P(chi2_ncell <= T^2))^r
 # The UI test uses the SAME whitened cells but aggregates by MAX instead of SUM:
 #   block   UI_j  = max_{cells in block j} |z_tilde|,  overall UI = max over all cells.
 # After whitening the cells are independent, so the per-block p-values are exact
@@ -472,7 +466,7 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
   sdv  <- sqrt(pmax(diag(S), 1e-12))
   R    <- S / tcrossprod(sdv)               # correlation, kept only for the returned $R
   z_vec <- cbar / sdv                        # studentized cells (interpretable display only)
-  # Posterior whitening (Section 3.1): z_tilde = Sigma^{-1/2} cbar, the eigen-based (ZCA)
+  # Posterior whitening: z_tilde = Sigma^{-1/2} cbar, the eigen-based (ZCA)
   # inverse square root of the posterior covariance Sigma, so cells are ~ N(0, I)
   # (independent) under H0 and T^2 = sum z_tilde^2 = cbar' Sigma^-1 cbar is the EXACT
   # Hotelling statistic with exact chi-square / max-of-iid p-values. Moore-Penrose form
@@ -499,35 +493,32 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 
   if (want_t2) {
     W  <- vapply(blk, function(ix) sum(zt[ix]^2), 0)               # block T^2 = sum whitened z^2
-    p  <- stats::pchisq(W, df = ncell, lower.tail = FALSE)         # block posterior prob p_j^{T2} (Eq. 23)
-    c_block <- stats::qchisq(1 - alpha, df = ncell)                # block charting constant c_j^{T2} (Eq. 23)
+    p  <- stats::pchisq(W, df = ncell, lower.tail = FALSE)         # block posterior prob p_j^{T2}
+    c_block <- stats::qchisq(1 - alpha, df = ncell)                # block charting constant c_j^{T2}
     c_ss <- stats::qchisq((1 - alpha)^(1 / r), df = ncell)         # full (process) charting constant c^{T2}:
-                                                                   #   Sidak (1967) single-step over r blocks (Eq. 24)
+                                                                   #   Sidak (1967) single-step over r blocks
     out$hotelling_t2 <- .bbq_cell_layer(.bbq_adj_family(W, p, alpha, c_ss, c_block),
                                         zt_mat, alpha, "t2")
-    out$overall_t2   <- max(W)                                     # overall T^2 = max_j T^2_j (Sec 3.2)
-    out$overall_t2_p <- 1 - stats::pchisq(out$overall_t2, df = ncell)^r  # p^{T2}=1-(P(chi2_m<=T^2))^r (Eq. 24)
+    out$overall_t2   <- max(W)                                     # overall T^2 = max_j T^2_j
+    out$overall_t2_p <- 1 - stats::pchisq(out$overall_t2, df = ncell)^r  # p^{T2}=1-(P(chi2_m<=T^2))^r
   }
   if (want_ui) {
     M  <- vapply(blk, function(ix) max(abs(zt[ix])), 0)            # block UI = max |whitened z|
-    p  <- 1 - (2 * stats::pnorm(M) - 1)^ncell                      # block posterior prob p_j^{UI} (Eq. 21)
-    c_block <- stats::qnorm((1 + (1 - alpha)^(1 / ncell)) / 2)     # block charting constant c_j^{UI} (Eq. 21)
+    p  <- 1 - (2 * stats::pnorm(M) - 1)^ncell                      # block posterior prob p_j^{UI}
+    c_block <- stats::qnorm((1 + (1 - alpha)^(1 / ncell)) / 2)     # block charting constant c_j^{UI}
     c_ss <- stats::qnorm((1 + (1 - alpha)^(1 / (ncell * r))) / 2)  # full (process) charting constant c^{UI}:
-                                                                   #   order-statistic single-step over all cells (Eq. 22)
+                                                                   #   order-statistic single-step over all cells
     out$ui <- .bbq_cell_layer(.bbq_adj_family(M, p, alpha, c_ss, c_block),
                               zt_mat, alpha, "ui")
     out$overall_ui   <- max(abs(zt))
-    out$overall_ui_p <- 1 - (2 * stats::pnorm(out$overall_ui) - 1)^(ncell * r)  # p^{UI} (Eq. 22)
+    out$overall_ui_p <- 1 - (2 * stats::pnorm(out$overall_ui) - 1)^(ncell * r)  # p^{UI}
   }
   out
 }
 
-# Given a per-block statistic + per-block p-value, build the across-block adjustment
-# family over the r blocks. `raw` uses the block posterior prob p_j vs the block charting
-# constant c_block (Eqs. 21/23), with NO across-block adjustment; `Bonferroni`/`Holm`/`BH`
-# adjust the block p-values; `calibrated` uses the full (process) single-step charting
-# constant c_ss (Eqs. 22/24; the T^2 form is the Sidak (1967) correction) -- a block is
-# flagged if its statistic exceeds c_ss.
+# Compare each block's tail probability with alpha, with or without a
+# multiple-testing adjustment. The calibrated rule compares the statistic
+# to a common threshold for all blocks.
 .bbq_adj_family <- function(stat, p, alpha, c_ss, c_block = NA_real_) {
   ah <- stats::p.adjust(p, "holm")
   ab <- stats::p.adjust(p, "bonferroni")
@@ -541,29 +532,25 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
        calib = which(stat > c_ss))
 }
 
-# Cell-level localization (manuscript Sec 3.2): for each across-block member,
-# invert the block decision into its operative level t_j (Eq. 25's FAP_j^(0),
-# plus the raw and calibrated variants), convert to the cell constant on the
-# statistic's own scale -- UI: Phi^-1((1+(1-t_j)^(1/m))/2) on |z~|; T^2:
-# chi^2_m^-1(1-t_j) on z~^2 -- and flag cells INSIDE OOC blocks only. A cell
-# exceedance implies the block exceedance for both statistics, so the cells
-# localize the block decisions and introduce no additional hypothesis family.
+# Convert each block rule into a cell threshold on the same scale.
+# Only check cells inside flagged blocks. The UI rule uses absolute
+# whitened scores and the T^2 rule uses their squares.
 .bbq_cell_layer <- function(fam, zt_mat, alpha, kind) {
   if (is.null(fam)) return(fam)
   ncell <- nrow(zt_mat); r <- ncol(zt_mat)
   ranks <- rank(fam$pvalue, ties.method = "first")
   lev <- list(
-    raw  = rep(alpha, r),                      # Eq. (21)/(23) block constants
-    bonf = rep(alpha / r, r),                  # Eq. (25), Bonferroni
-    holm = alpha / (r - ranks + 1),            # Eq. (25), Holm (rank k by ascending p)
-    bh   = rep(length(fam$bh) * alpha / r, r)  # Eq. (25), BH (k* = #OOC blocks)
+    raw  = rep(alpha, r),                      # Unadjusted block thresholds
+    bonf = rep(alpha / r, r),                  # Bonferroni
+    holm = alpha / (r - ranks + 1),            # Holm (rank k by ascending p)
+    bh   = rep(length(fam$bh) * alpha / r, r)  # BH (k* = #OOC blocks)
   )
   const <- lapply(lev, function(t) {
     t <- pmin(pmax(t, 1e-12), 1 - 1e-12)
     if (kind == "ui") stats::qnorm((1 + (1 - t)^(1 / ncell)) / 2)
     else              stats::qchisq(1 - t, df = ncell)
   })
-  const$calib <- rep(fam$c_calib, r)           # Eq. (22)/(24) process constants
+  const$calib <- rep(fam$c_calib, r)           # Calibrated thresholds
   cellstat <- if (kind == "ui") abs(zt_mat) else zt_mat^2
   fam$cell_c <- const
   fam$cells <- lapply(const, function(cc) {
@@ -600,35 +587,32 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'   - "last": Last observation in the block
 #'   - "middle": Middle observation in the block
 #'   - "max_deviation": Observation with maximum deviation from the predictive median (fitted eta at tau = 0.5)
-#'   - "score" (default): manuscript Sec. 3.4, Eq. (25). For each candidate cp in the block
+#'   - "score" (default): For each candidate split point cp in the block
 #'     (both segments non-empty), the split conditional quantile is the pre-block (t < cp) or
 #'     block (t >= cp) fitted level plus phi_hat_q * xi_hat[q,t-1] (xi_hat = y - eta_hat from the
 #'     MAP fit; phi_hat = 0 when ar1 = FALSE), the score is tau_q - I(y_t < Q_hat(t)), and the
-#'     criterion is Eq. (11) on the block with v_t replaced by the two segment indicators:
+#'     criterion uses a separate indicator for each segment of the block.
 #'     0.5 * (t(S1) %*% solve(Q) %*% S1 / T1 + t(S2) %*% solve(Q) %*% S2 / T2), plus, with
 #'     ar1 = TRUE, the autoregressor term S_xi' (Q o G_xi)^(-1) S_xi / (2 l) with xi_hat centred
-#'     within its segment. Q is the kernel of Eq. (9) (the identity when the fit used
+#'     within its segment. Q is the quantile kernel (the identity when the fit used
 #'     Q_identity = TRUE). Computed on the modelling scale (log scale when log_flag = 1).
 #'     A minimiser at the last observation of the block is reported at the block onset,
 #'     which flags a transition that may straddle adjacent blocks.
 #'     Requires \code{y}; without it the onset is reported with one warning.
-#'   - "pinball": Observation that splits the block to minimize the equally weighted pinball
-#'     (check) loss between the pre-block and block fitted quantile vectors. NOTE: this is
-#'     NOT the cross-validation criterion; \code{cv_copss} defaults to the score loss. The
-#'     pinball criterion localises more sharply in simulation (mean absolute error about 1.2
-#'     observations against about 3 for "score", at a 1.5 sd location shift), so it remains
-#'     available as the alternative.
+#'   - "pinball": Choose the split that minimizes the average pinball loss
+#'     across quantiles. Use the preceding block's fitted levels before the split
+#'     and the current block's levels after it. This choice affects the estimated
+#'     change time only. Cross-validation uses score loss by default.
 #' @param y Original data (required for signal_position = "max_deviation", "pinball" or "score")
 #' @param eta Predictive quantiles array (required for signal_position = "max_deviation", "pinball" or "score")
 #' @param laplace_n_samples Number of Laplace draws generated on the fly, used only
 #'   for backward compatibility when \code{fit_result$laplace_samples} is absent
 #'   (a normal MAP fit already carries the draws, so this is otherwise ignored).
-#' @param alpha Significance level for all cell and block decisions (two-sided);
-#'   this is the nominal false alarm probability FAP0 of the manuscript.
+#' @param alpha Nominal two-sided false alarm probability for block and cell decisions.
 #' @param basis Character vector selecting which test family/families to compute:
 #'   \code{"quantile"} (the raw quantile block-gammas), \code{"qss"} and \code{"lmom"}.
-#'   Default: all three, as Section 3 of the manuscript presents them; \code{"both"} is
-#'   accepted for quantile + qss and \code{"all"} for the three.
+#'   By default all three are computed. Use \code{"both"} for quantile and QSS,
+#'   or \code{"all"} for all three.
 #'
 #'   The last two are the quantile family rotated into an interpretable,
 #'   moment-aligned basis, and both use the same four cells and the identical
@@ -660,31 +644,29 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'   grid); a family that cannot be formed is skipped with a warning.
 #' @param statistic Character vector selecting how a block's cells are combined into a
 #'   block-level test. Both are built from the same posterior-whitened cell z-scores
-#'   \eqn{\tilde z = \Sigma_\gamma^{-1/2}\bar\gamma} (Section 3.1, always applied): \code{"ui"}
+#'   \eqn{\tilde z = \Sigma_\gamma^{-1/2}\bar\gamma}. The \code{"ui"} test
 #'   (default) is the union-intersection / max test \eqn{\max_k |\tilde z_k|}, and
 #'   \code{"hotelling_t2"} is the sum \eqn{\sum_k \tilde z_k^2}. The cell statistic
 #'   \eqn{\tilde z_k^2} sums to the block \eqn{T^2_j}; the overall \eqn{T^2 = \max_j T^2_j}
-#'   with \eqn{p^{T^2} = 1 - (P(\chi^2_{ncell} \le T^2))^r} (Section 3.2; the across-block
-#'   single-step is the Sidak (1967) correction). \code{"cell_max"}
+#'   with \eqn{p^{T^2} = 1 - (P(\chi^2_{ncell} \le T^2))^r} (the Sidak
+#'   correction across blocks). \code{"cell_max"}
 #'   is a deprecated alias for \code{"ui"}. \code{"marginal_ci"} adds the rule of
 #'   Chen et al. (2026): each raw \eqn{\gamma_{q,j}} is flagged when its central
 #'   \eqn{1-\alpha} posterior interval excludes 0, per quantile level, without
 #'   multiplicity adjustment; the result is returned as \code{$marginal_ci}. The legacy \code{calibrated}/\code{block_test}/
 #'   \code{qss} flags are derived from \code{basis} and \code{statistic} unless passed
 #'   explicitly.
-#' @param adjust The across-block decision rule of record: \code{"raw"}
-#'   (default; the block-level constants of Eqs. (21)/(23)), \code{"calib"}
-#'   (the calibrated single-step charting constants of Eqs. (22)/(24)), or
-#'   \code{"bonf"}/\code{"holm"}/\code{"bh"} (the multiplicity-adjusted
-#'   constants of Eq. (25)). The full family is always computed and returned in
-#'   \code{tests}; \code{adjust} selects which member the plots render — plots
-#'   carry no decision arguments of their own.
+#' @param adjust Choose the block decision rule shown in plots. Use
+#'   \code{"raw"} (default) for individual block thresholds or \code{"calib"}
+#'   for a single threshold calibrated across blocks. Use \code{"bonf"},
+#'   \code{"holm"} or \code{"bh"} to adjust for multiple comparisons.
+#'   The result includes every rule in \code{tests}.
 #' @param seed Random seed (only used when generating new Laplace samples).
 #' @return A list. \code{tests[[basis]]} (\code{"quantile"} / \code{"qss"}) carries
 #'   \code{$z} (studentized cells), \code{$z_white} (whitened), \code{$cellstat}
 #'   (whitened \eqn{\tilde z^2}), and \code{$ui} / \code{$hotelling_t2} — each with
-#'   \code{stat}, \code{pvalue} (the block posterior probability p_j of
-#'   Eqs. (21)/(23)), \code{adjp_holm/bonf/bh} (adjusted posterior probabilities),
+#'   \code{stat}, \code{pvalue} (the block tail probability),
+#'   \code{adjp_holm/bonf/bh} (adjusted probabilities),
 #'   \code{c_block}, \code{c_calib} (the charting constants), and
 #'   \code{raw/holm/bonf/bh/calib} over the r blocks — plus \code{$overall_ui(_p)}
 #'   and \code{$overall_t2(_p)}. \code{detected_blocks} carries the significance flags
@@ -840,7 +822,7 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
     } else {
       qi <- vapply(c(0.025, 0.25, 0.5, 0.75, 0.975),
                    function(t) which.min(abs(taus - t)), integer(1))
-      # QSS shift statistics = linear contrasts of the block gammas (Appendix C):
+      # QSS shift statistics = linear contrasts of the block gammas:
       #   LS  = gamma_3                                  (location, median)
       #   ScS = gamma_4 - gamma_2                         (scale, IQR)
       #   SkS = gamma_2 - 2 gamma_3 + gamma_4             (skewness, Bowley numerator)
@@ -1017,15 +999,15 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
       return(block_obs[max_dev_idx])
 
     } else if (position_method == "score") {
-      # Manuscript Sec. 3.4, Eq. (25): Eq. (11) on the block B_j with v_t replaced by the
+      # Evaluate the block score using the
       # two segment indicators 1(t < cp), 1(t >= cp). Split conditional quantile
       #   Q_hat(t) = eta_hat_pre + phi_hat_q xi_hat_{q,t-1}  (t_j <= t < cp)
       #            = eta_hat_post + phi_hat_q xi_hat_{q,t-1} (cp <= t),
       # xi_hat_{q,t-1} = y_{t-1} - eta_hat_{q,t-1} from the MAP fit (xi_hat_{q,0} = 0);
-      # score psi_hat = tau_q - 1{y_t - Q_hat(t) < 0} (Eq. 7). Criterion
+      # score psi_hat = tau_q - 1{y_t - Q_hat(t) < 0}. Criterion
       #   0.5 [S1' Q^-1 S1 / T1 + S2' Q^-1 S2 / T2] + S_xi' W_xi S_xi / (2 l),
-      # the second term (autoregressor, Eqs. 7, 8, 10 on B_j with T replaced by l, xi
-      # centred within its segment) only with ar1 = TRUE. All on the modelling scale.
+      # Include the second term only for AR(1) errors, with lagged residuals
+      # centered in each segment. Work on the fitted scale.
       qhat <- if (!is.null(eta_hat)) eta_hat
               else if (!is.null(eta_data)) apply(eta_data, c(2, 3), mean)
               else NULL
@@ -1090,7 +1072,7 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
         }
         if (L < best_L) { best_L <- L; best_c <- cc }
       }
-      # Manuscript Sec. 3.4: a minimiser at the last observation of the block is
+      # A minimiser at the last observation of the block is
       # reported at the onset (the transition may straddle adjacent blocks).
       if (best_c == obs_end) best_c <- obs_start
       return(best_c)
@@ -1257,7 +1239,7 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
 #' five-quantile construction; they do not recover arbitrary distributional moments.
 #'
 #' The L-moment analogue of \code{\link{getQSS}}. Applies the fixed 4 x m
-#' shifted-Legendre weight matrix of Appendix E, \code{lambda = W q}, to the
+#' shifted-Legendre weight matrix, \code{lambda = W q}, to the
 #' fitted quantiles at every draw and time point. This is the SAME linear
 #' functional \code{detectChangepoints_gamma(basis = "lmom")} tests, so a
 #' profile drawn from it is consistent with the L-moment heatmap panel and the
@@ -1272,11 +1254,9 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
 #'
 #' @note These are the L-moments \eqn{\lambda_1, \ldots, \lambda_4}, NOT the
 #'   scale-free ratios \eqn{\tau_r = \lambda_r / \lambda_2} that the terms
-#'   "L-skewness" and "L-kurtosis" conventionally denote (Hosking 1990, Sec. 2.2).
+#'   "L-skewness" and "L-kurtosis" conventionally denote (Hosking 1990).
 #'   \eqn{\lambda_3} and \eqn{\lambda_4} therefore carry the units of the data
-#'   and are not scale-free. The names are kept as they are because the detection
-#'   weights and the heatmap panel use the same labels; consistency across the
-#'   figure set matters more here than the naming convention.
+#'   and retain their scale. The labels match the detection weights and heatmap.
 #'
 #' @noRd
 getLmom <- function(eta, taus = c(0.025, 0.25, 0.5, 0.75, 0.975)) {

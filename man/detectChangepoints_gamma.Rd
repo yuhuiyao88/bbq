@@ -34,24 +34,22 @@ detectChangepoints_gamma(
 - "last": Last observation in the block
 - "middle": Middle observation in the block
 - "max_deviation": Observation with maximum deviation from the predictive median (fitted eta at tau = 0.5)
-- "score" (default): manuscript Sec. 3.4, Eq. (25). For each candidate cp in the block
+- "score" (default): For each candidate split point cp in the block
   (both segments non-empty), the split conditional quantile is the pre-block (t < cp) or
   block (t >= cp) fitted level plus phi_hat_q * xi_hat[q,t-1] (xi_hat = y - eta_hat from the
   MAP fit; phi_hat = 0 when ar1 = FALSE), the score is tau_q - I(y_t < Q_hat(t)), and the
-  criterion is Eq. (11) on the block with v_t replaced by the two segment indicators:
+  criterion uses a separate indicator for each segment of the block.
   0.5 * (t(S1) %*% solve(Q) %*% S1 / T1 + t(S2) %*% solve(Q) %*% S2 / T2), plus, with
   ar1 = TRUE, the autoregressor term S_xi' (Q o G_xi)^(-1) S_xi / (2 l) with xi_hat centred
-  within its segment. Q is the kernel of Eq. (9) (the identity when the fit used
+  within its segment. Q is the quantile kernel (the identity when the fit used
   Q_identity = TRUE). Computed on the modelling scale (log scale when log_flag = 1).
   A minimiser at the last observation of the block is reported at the block onset,
   which flags a transition that may straddle adjacent blocks.
   Requires \code{y}; without it the onset is reported with one warning.
-- "pinball": Observation that splits the block to minimize the equally weighted pinball
-  (check) loss between the pre-block and block fitted quantile vectors. NOTE: this is
-  NOT the cross-validation criterion; \code{cv_copss} defaults to the score loss. The
-  pinball criterion localises more sharply in simulation (mean absolute error about 1.2
-  observations against about 3 for "score", at a 1.5 sd location shift), so it remains
-  available as the alternative.}
+- "pinball": Choose the split that minimizes the average pinball loss
+  across quantiles. Use the preceding block's fitted levels before the split
+  and the current block's levels after it. This choice affects the estimated
+  change time only. Cross-validation uses score loss by default.}
 
 \item{y}{Original data (required for signal_position = "max_deviation", "pinball" or "score")}
 
@@ -61,13 +59,12 @@ detectChangepoints_gamma(
 for backward compatibility when \code{fit_result$laplace_samples} is absent
 (a normal MAP fit already carries the draws, so this is otherwise ignored).}
 
-\item{alpha}{Significance level for all cell and block decisions (two-sided);
-this is the nominal false alarm probability FAP0 of the manuscript.}
+\item{alpha}{Nominal two-sided false alarm probability for block and cell decisions.}
 
 \item{basis}{Character vector selecting which test family/families to compute:
   \code{"quantile"} (the raw quantile block-gammas), \code{"qss"} and \code{"lmom"}.
-  Default: all three, as Section 3 of the manuscript presents them; \code{"both"} is
-  accepted for quantile + qss and \code{"all"} for the three.
+  By default all three are computed. Use \code{"both"} for quantile and QSS,
+or \code{"all"} for all three.
 
   The last two are the quantile family rotated into an interpretable,
   moment-aligned basis, and both use the same four cells and the identical
@@ -100,12 +97,12 @@ this is the nominal false alarm probability FAP0 of the manuscript.}
 
 \item{statistic}{Character vector selecting how a block's cells are combined into a
 block-level test. Both are built from the same posterior-whitened cell z-scores
-\eqn{\tilde z = \Sigma_\gamma^{-1/2}\bar\gamma} (Section 3.1, always applied): \code{"ui"}
+\eqn{\tilde z = \Sigma_\gamma^{-1/2}\bar\gamma}. The \code{"ui"} test
 (default) is the union-intersection / max test \eqn{\max_k |\tilde z_k|}, and
 \code{"hotelling_t2"} is the sum \eqn{\sum_k \tilde z_k^2}. The cell statistic
 \eqn{\tilde z_k^2} sums to the block \eqn{T^2_j}; the overall \eqn{T^2 = \max_j T^2_j}
-with \eqn{p^{T^2} = 1 - (P(\chi^2_{ncell} \le T^2))^r} (Section 3.2; the across-block
-single-step is the Sidak (1967) correction). \code{"cell_max"}
+with \eqn{p^{T^2} = 1 - (P(\chi^2_{ncell} \le T^2))^r} (the Sidak
+correction across blocks). \code{"cell_max"}
 is a deprecated alias for \code{"ui"}. \code{"marginal_ci"} adds the rule of
 Chen et al. (2026): each raw \eqn{\gamma_{q,j}} is flagged when its central
 \eqn{1-\alpha} posterior interval excludes 0, per quantile level, without
@@ -113,13 +110,11 @@ multiplicity adjustment; the result is returned as \code{$marginal_ci}. The lega
 \code{qss} flags are derived from \code{basis} and \code{statistic} unless passed
 explicitly.}
 
-\item{adjust}{The across-block decision rule of record: \code{"raw"}
-(default; the block-level constants of Eqs. (21)/(23)), \code{"calib"}
-(the calibrated single-step charting constants of Eqs. (22)/(24)), or
-\code{"bonf"}/\code{"holm"}/\code{"bh"} (the multiplicity-adjusted
-constants of Eq. (25)). The full family is always computed and returned in
-\code{tests}; \code{adjust} selects which member the plots render — plots
-carry no decision arguments of their own.}
+\item{adjust}{Choose the block decision rule shown in plots. Use
+\code{"raw"} (default) for individual block thresholds or \code{"calib"}
+for a single threshold calibrated across blocks. Use \code{"bonf"},
+\code{"holm"} or \code{"bh"} to adjust for multiple comparisons.
+The result includes every rule in \code{tests}.}
 
 \item{seed}{Random seed (only used when generating new Laplace samples).}
 }
@@ -127,8 +122,8 @@ carry no decision arguments of their own.}
 A list. \code{tests[[basis]]} (\code{"quantile"} / \code{"qss"}) carries
   \code{$z} (studentized cells), \code{$z_white} (whitened), \code{$cellstat}
   (whitened \eqn{\tilde z^2}), and \code{$ui} / \code{$hotelling_t2} — each with
-  \code{stat}, \code{pvalue} (the block posterior probability p_j of
-  Eqs. (21)/(23)), \code{adjp_holm/bonf/bh} (adjusted posterior probabilities),
+  \code{stat}, \code{pvalue} (the block tail probability),
+\code{adjp_holm/bonf/bh} (adjusted probabilities),
   \code{c_block}, \code{c_calib} (the charting constants), and
   \code{raw/holm/bonf/bh/calib} over the r blocks — plus \code{$overall_ui(_p)}
   and \code{$overall_t2(_p)}. \code{detected_blocks} carries the significance flags

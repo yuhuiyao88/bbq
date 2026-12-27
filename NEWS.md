@@ -38,7 +38,7 @@ If neither method succeeds the fit stops before drawing. The covariance
 comes from the inverse of the full negative Hessian. The former ridge,
 generalized inverse and eigenvalue flooring have been removed from Laplace
 sampling. This changes seeded draws across versions even for valid fits.
-Keep earlier simulation results separate.
+Use the same package version when comparing seeded runs.
 
 The package adds no new arguments. Existing MAP-only tuning and explicitly
 selected MCMC workflows keep their previous behavior.

@@ -1,18 +1,10 @@
-# BBQ: Bayesian bi-aspect quantile change-point detection (manuscript workflow)
-#
-# Thin wrappers that run the procedure of the BBQ manuscript (three quantiles,
-# Q and QSS bases, unadjusted UI decisions) by calling the existing functions
-# with the manuscript's settings. No estimation or inference code lives here:
-#   design          -> getSustainedShift / getIsolatedShift          (Sec. 2.1)
-#   tuning          -> cv_copss_grid, score loss                     (Sec. 2.5, Eq. 18)
-#   final fit       -> getModel, MAP + Hessian Laplace draws         (Secs. 2.2-2.4)
-#   detection       -> detectChangepoints_gamma, UI, raw, score      (Sec. 3, Eqs. 20-25)
+# Build the block design, tune the penalties, fit the model and locate changes.
+# The wrappers below share the same three quantiles and block definitions.
 
 .bbq_tau_levels <- c(0.25, 0.50, 0.75)
 
-# The prior-specific shrinkage hyperparameter tuned by cross-validation (Sec. 2.5):
-# the spike standard deviation for the spike-and-slab-type priors, the gamma
-# hyperprior rate b_lambda (a_lambda = 1, Appendix B) for the LASSO-type priors.
+# Cross-validation tunes the spike standard deviation for spike-and-slab
+# priors and the gamma rate for LASSO priors.
 .bbq_shrinkage_arg <- function(prior) {
   if (prior %in% c("spike_slab", "spike_slab_lasso")) "spike_sd" else "lambda_lasso2_b"
 }
@@ -24,9 +16,9 @@
 
 #' Design shift matrix for BBQ
 #'
-#' The block design of manuscript Section 2.1: \eqn{r = \lceil (T - w)/l \rceil}
-#' columns after a warm-up of \code{w} observations. Calls
-#' \code{\link{getSustainedShift}} or \code{\link{getIsolatedShift}}.
+#' After the first \code{w} observations, each block has a column in the
+#' design matrix. The matrix has \eqn{r = \lceil (T - w)/l \rceil} columns.
+#' See \code{\link{getSustainedShift}} and \code{\link{getIsolatedShift}}.
 #'
 #' @param n Number of observations \eqn{T}.
 #' @param l Block length.
@@ -44,43 +36,41 @@ bbqDesign <- function(n, l, w, pattern = c("sustained", "isolated")) {
 
 #' Cross-validation for BBQ hyperparameters
 #'
-#' Order-preserved two-fold (odd/even) cross-validation of manuscript Section 2.5,
-#' ranked by the negative unrestricted score likelihood of Eq. (18). The grid
-#' crosses the interquantile weight \eqn{\lambda_{iq}} with the prior-specific
-#' shrinkage hyperparameter (Section 4): the spike standard deviation for
-#' \code{"spike_slab"} and \code{"spike_slab_lasso"}, the hyperprior rate
-#' \eqn{b_\lambda} (with \eqn{a_\lambda = 1}) for the LASSO-type priors. The
-#' non-crossing weight is fixed. Calls \code{\link{cv_copss_grid}} with
-#' \code{loss = "score"} at \eqn{\tau = (0.25, 0.50, 0.75)}.
+#' Split the series into odd and even observations, preserving time order
+#' within each fold. Rank settings by the negative score log-likelihood on
+#' held-out observations. Each setting pairs an interquantile weight with a
+#' shrinkage value for the chosen prior. The non-crossing weight stays fixed.
+#' Calls \code{\link{cv_copss_grid}} with \code{loss = "score"} at
+#' \eqn{\tau = (0.25, 0.50, 0.75)}.
 #'
 #' @param y Numeric series.
 #' @param l Block length.
 #' @param w Warm-up period.
-#' @param prior Prior on the shift coefficients (Section 2.3, Appendix B).
+#' @param prior Prior on the block shift coefficients.
 #' @param pattern \code{"sustained"} or \code{"isolated"} (see \code{\link{bbqDesign}}).
-#' @param lambda_iq Grid of interquantile weights \eqn{\lambda_{iq}} of Eq. (15).
+#' @param lambda_iq Grid of interquantile weights \eqn{\lambda_{iq}}.
 #'   Passed to \code{getModel} as \code{lambda_iq2 = lambda_iq^2}, since
 #'   \code{getModel} applies the square root of \code{lambda_iq2}.
-#' @param shrinkage Grid of the prior-specific shrinkage hyperparameter; the
-#'   Section 4 grid for \code{prior} when \code{NULL}.
-#' @param lambda_nc Non-crossing weight \eqn{\lambda_{nc}} of Eq. (14).
+#' @param shrinkage Candidate shrinkage values. Use \code{NULL} for the default
+#'   grid for the chosen prior. The values set the spike standard deviation
+#'   for spike-and-slab priors and the gamma rate for LASSO priors.
+#' @param lambda_nc Weight \eqn{\lambda_{nc}} for the non-crossing penalty.
 #' @param seed Random seed.
 #' @param verbose Print progress.
-#' @param ar1 \code{FALSE} (default): i.i.d. errors. \code{TRUE}: the AR(1) error of Eq. (1),
-#'   one coefficient \eqn{\phi_q} per quantile level (see \code{\link{getModel}}).
+#' @param ar1 Use independent errors by default. Set \code{TRUE} to fit
+#'   an AR(1) error model with one coefficient \eqn{\phi_q} per quantile
+#'   (see \code{\link{getModel}}).
 #' @param prior_phi Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}: \code{"adaptive_lasso"}
 #'   (default; Leng, Tran and Nott 2014, one rate per quantile level) or \code{"uniform"}
 #'   (\eqn{\phi_q \sim} Uniform(-1, 1), as in Chen et al. 2026).
-#' @param Q_identity \code{FALSE} (default): the quantile kernel \eqn{Q} of Eq. (9).
-#'   \code{TRUE}: \eqn{Q} is the identity matrix.
-#' @param spike_sd,slab_sd Standard deviations \eqn{\sigma_{spike}} and \eqn{\sigma_{slab}}
-#'   of the spike and slab components (spike-and-slab and spike-and-slab LASSO priors,
-#'   Eq. 16). Defaults 0.1 and 2.
+#' @param Q_identity Use the quantile kernel \eqn{Q} by default. Set
+#'   \code{TRUE} to use the identity matrix.
+#' @param spike_sd,slab_sd Standard deviations of the spike and slab components.
+#'   The defaults are 0.1 for the spike and 2 for the slab.
 #' @param slab_pi_a,slab_pi_b Shape parameters \eqn{a_\pi, b_\pi} of the Beta prior on
 #'   the mixing weight \eqn{\pi_{slab}}. Defaults 1 and 1.
-#' @param lambda_lasso2_a,lambda_lasso2_b Shape \eqn{a_\lambda} and rate \eqn{b_\lambda}
-#'   of the Gamma hyperprior on \eqn{\lambda^2} for the LASSO-type priors (Appendix B).
-#'   Defaults 1 and 0.05.
+#' @param lambda_lasso2_a,lambda_lasso2_b Shape and rate of the gamma prior on \eqn{\lambda^2}
+#'   for LASSO priors. The defaults are 1 and 0.05.
 #' @param lambda_phi2_a,lambda_phi2_b Shape \eqn{a_{\lambda_\varphi}} and rate
 #'   \eqn{b_{\lambda_\varphi}} of the Gamma hyperprior on \eqn{\lambda_{\varphi,q}^2}
 #'   (\code{ar1 = TRUE}, \code{prior_phi = "adaptive_lasso"}). Defaults 1 and 0.05.
@@ -187,9 +177,9 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
 
 #' Fit the BBQ model
 #'
-#' MAP estimation of the penalized log-posterior of manuscript Eq. (17) at
-#' \eqn{\tau = (0.25, 0.50, 0.75)}, initialized at the \code{rq.fit.lasso} pilot,
-#' with Laplace draws when the negative Hessian is positive definite.
+#' By default, maximize the penalized log posterior at
+#' \eqn{\tau = (0.25, 0.50, 0.75)} starting from the \code{rq.fit.lasso} fit.
+#' The model uses Laplace draws when the negative Hessian is positive definite.
 #' For indefinite curvature after the Richardson retry, the default fit
 #' uses adaptive NUTS for posterior draws and retains the MAP point estimates.
 #' See \code{\link{getModel}} for the returned draw source and diagnostics.
@@ -210,10 +200,9 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
 #'   tuned by \code{\link{bbqTune}}, given as one scalar: it sets \code{spike_sd} for
 #'   the spike-type priors and \code{lambda_lasso2_b} for the LASSO-type priors. It is
 #'   an error to give it together with a different value of that argument.
-#' @param n_draws Number of Laplace posterior draws \eqn{S}. The default 20000 is the
-#'   number used in the simulation study: the decorrelation of Eq. (20) uses a
-#'   covariance estimated from these draws, and fewer draws inflate the false alarm
-#'   probability above its nominal level.
+#' @param n_draws Number of Laplace draws (default 20000). The detection
+#'   step uses these draws to estimate the covariance of the block shifts.
+#'   Using fewer draws can make this estimate less precise.
 #' @return The \code{getModel} fit, with the design matrix in \code{$H}.
 #' @export
 bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso", "group_lasso",
@@ -292,12 +281,12 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
 
 #' BBQ change-point detection
 #'
-#' Section 3 of the manuscript: posterior decorrelation (Eq. 20), the block UI
-#' statistic with its posterior probability and charting constant (Eq. 21) on
-#' the quantile basis and on the QSS basis (median and IQR shifts, Eqs. 23-24),
-#' unadjusted block decisions at \eqn{FAP_0}, cell signals within OOC blocks at
-#' the block constant, and localization within each OOC block by the score
-#' criterion of Eq. (25) by default. Calls \code{\link{detectChangepoints_gamma}} with
+#' Decorrelate the estimated block shifts and test each block for changes
+#' in the fitted quantiles and in the median and interquartile range (QSS).
+#' By default, the union-intersection test flags a block when its largest
+#' absolute standardized shift exceeds the block threshold. The score
+#' criterion estimates the change time within each flagged block.
+#' Calls \code{\link{detectChangepoints_gamma}} with
 #' \code{basis = c("quantile", "qss")}, \code{statistic = "ui"} and
 #' \code{adjust = "raw"}.
 #'
@@ -307,11 +296,11 @@ bbqFit <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso",
 #' @param y The series (defaults to \code{fit$y}).
 #' @param FAP0 Nominal false alarm probability.
 #' @param signal_position How the change-point is placed within each OOC block:
-#'   \code{"score"} (default, Eq. 25), \code{"first"}, \code{"last"},
+#'   \code{"score"} (default), \code{"first"}, \code{"last"},
 #'   \code{"middle"}, \code{"max_deviation"} or \code{"pinball"}; see
 #'   \code{\link{detectChangepoints_gamma}}. It does not change which blocks or
 #'   cells are flagged.
-#' @param statistic \code{"ui"} (default): the block UI rule of Section 3.
+#' @param statistic Use \code{"ui"} (default) for the block union-intersection test.
 #'   \code{c("ui", "marginal_ci")} also returns, in \code{$marginal_ci}, the rule of
 #'   Chen et al. (2026): each \eqn{\gamma_{q,j}} is flagged when its central
 #'   \eqn{1 - FAP_0} posterior interval excludes 0.
@@ -334,9 +323,8 @@ bbqDetect <- function(fit, l, w, y = fit$y, FAP0 = 0.05,
 
 #' BBQ procedure: tuning, final fit and detection
 #'
-#' Runs the manuscript workflow end to end: \code{\link{bbqTune}} over the
-#' Section 4 grid, \code{\link{bbqFit}} on the full series at the selected
-#' configuration, and \code{\link{bbqDetect}}.
+#' Use \code{\link{bbqTune}} to choose penalty settings, fit the full series
+#' with \code{\link{bbqFit}}, then locate changes with \code{\link{bbqDetect}}.
 #'
 #' @inheritParams bbqTune
 #' @inheritParams bbqFit

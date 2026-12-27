@@ -31,7 +31,7 @@ pinball_loss <- function(y_val, qhat, taus) {
 
 #' Exact unconstrained score-likelihood loss for quantile regression
 #'
-#' Held-out version of the unrestricted score likelihood (manuscript Eq. (6)):
+#' Evaluate the unrestricted score likelihood on held-out data using
 #' the quadratic form \eqn{vec(S)' (Q \otimes G)^{-1} vec(S) / (2 n)}, where S stacks the
 #' EXACT (unsmoothed) quantile scores psi_qt = tau_q - 1\{y_t < qhat_qt\} along
 #' the design directions, Q[a,b] = min(tau_a, tau_b) - tau_a tau_b is the
@@ -54,7 +54,7 @@ pinball_loss <- function(y_val, qhat, taus) {
 #'   n x m matrix of lags \eqn{\xi_{q,t-1} = y_{t-1} - \eta_{q,t-1}} (previous day of the
 #'   full series, 0 for the first day) and \code{phi} the fitted \eqn{\phi_q}. The score
 #'   is then evaluated at \eqn{\varepsilon_{q,t} = y_t - \eta_{q,t} - \phi_q \xi_{q,t-1}}
-#'   and Eq. (6) gains its autoregressor term (Eqs. 7-11). \code{NULL}: i.i.d. errors.
+#'   and includes the autoregressive term. Use \code{NULL} for independent errors.
 #' @param Q_identity Use the identity matrix for \eqn{Q}, as in \code{getModel}.
 #' @return Scalar loss (negative held-out score log-likelihood), or NA if the
 #'   whitening factorization fails.
@@ -160,10 +160,10 @@ score_loss <- function(y_val, qhat, taus, Z_val, xi_lag = NULL, phi = NULL,
 #'   \code{"previous_day"}: the previous day of the full series (a held-out day), in both
 #'   the training fit (\code{getModel(ar1_prev = )}) and the validation score.
 #'
-#' @param cv_Q_identity Logical or \code{NULL} (default). The \eqn{Q} used to score the
-#'   held-out NUSL (Eq. 18): \code{NULL} uses the fit's \code{Q_identity}; \code{FALSE}
-#'   scores with the quantile kernel of Eq. (9) and \code{TRUE} with the identity, whatever
-#'   \eqn{Q} the fold fits used. Only affects the validation score, not the fits.
+#' @param cv_Q_identity Kernel for the validation score. With \code{NULL}
+#'   (default), use the same kernel as the fitted model. Use \code{FALSE}
+#'   for the quantile kernel or \code{TRUE} for the identity matrix.
+#'   This setting affects scoring only.
 #' @return data.frame with grid and CV losses (\code{train_loss}, \code{val_loss},
 #'   \code{train_score}, \code{val_score}, \code{train_pinball}, \code{val_pinball}), plus \code{lambda_iq2_fit}, the mean over folds of the
 #'   \eqn{\lambda_{iq}^2} each row's EM settled on (NA when the EM is off), which a
@@ -211,8 +211,7 @@ cv_copss_grid <- function(y, taus, H, X = NULL, w, grid,
     full_args["H"] <- list(H_tr)
     X_tr <- if (is.null(X)) NULL else as.matrix(X[idx_train, , drop = FALSE])
     full_args["X"] <- list(X_tr)
-    # warm-up = the fold rows that fall in the ORIGINAL warm-up period (days 1..w), so the
-    # reference prior of Sec. 2.3 is elicited from the same days as in the full-series fit
+    # Only training rows in the original warm-up period contribute to the reference prior.
     full_args["w"] <- list(sum(idx_train <= w))
     full_args["fit_method"] <- list("map")
     full_args["seed"] <- list(seed)
@@ -255,11 +254,8 @@ cv_copss_grid <- function(y, taus, H, X = NULL, w, grid,
     fit <- tryCatch({
       do.call(getModel, full_args)
     }, error = function(e) {
-      # A wall-clock / CPU time-limit hit (from setTimeLimit in a caller) must
-      # abort the whole CV rather than be silently downgraded to a skipped grid
-      # point: the caller treats a timeout as an invalid run and redoes the
-      # simulation from fresh data. Genuine numerical fit failures are still
-      # tolerated (skip this grid point and continue).
+      # Propagate timeouts to the caller. A numerical failure at a single
+      # grid point still lets the search continue with other settings.
       if (grepl("reached elapsed time limit|reached CPU time limit",
                 conditionMessage(e))) stop(e)
       warning("Model fitting failed: ", e$message)

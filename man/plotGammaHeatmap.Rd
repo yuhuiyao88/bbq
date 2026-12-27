@@ -36,15 +36,10 @@ rotated.}
 
 \item{title}{Optional plot title.}
 
-\item{mark_cells}{Logical; when \code{TRUE} (default) the cells responsible for a
-OOC block are given a second, darker border. A block that the block-level
-rule flags is bordered in \code{block_color}; inside it, each cell whose
-\eqn{|\tilde z_{q,j}|} exceeds the block charting constant \eqn{c_j^{UI}} of
-Eq. (21) (under the default \code{adjust = "raw"}) is bordered in
-\code{cell_color}. This is the within-block localization step of
-Section 3.2: it runs only inside blocks that have already signaled, so it
-localizes a detected shift rather than adding a new family of tests, and the
-false alarm probability remains that of the block-level rule.}
+\item{mark_cells}{If \code{TRUE} (default), highlight cells within flagged
+blocks. The outer border uses \code{block_color}. Cells that exceed
+the threshold for the selected decision rule have an additional border
+in \code{cell_color}. Highlighting cells leaves block decisions unchanged.}
 
 \item{block_color}{Border color for cells of a OOC block (default grey).}
 
@@ -76,7 +71,7 @@ are stacked, \code{xlab}/\code{ylab} apply to each panel; \code{title} is
 applied once to the combined figure.}
 
 \item{basis}{Optional subset of the families recorded in \code{detection} to
-draw, e.g. \code{"lmom"} for the L-moment panel alone (the talk's figure).
+draw, e.g. \code{"lmom"} for the L-moment panel alone.
 Default \code{NULL}: every family the detection object carries.}
 
 \item{label_every}{Show every \code{label_every}-th block label on the x axis.
@@ -84,7 +79,7 @@ Default \code{NULL}: all labels up to 12 blocks, about eight labels beyond.}
 
 \item{note_clipping}{Logical; if \code{TRUE}, append to the panel label how many cells
 exceed \code{z_limit} and the largest |z| (default \code{FALSE}: the panel label is the
-basis name only, e.g. "Quantile Shift Coefficient"; author's rule, 2026-09-10).}
+basis name only, e.g. "Quantile Shift Coefficient").}
 }
 \value{
 A ggplot object when one family is shown; a \pkg{patchwork} of two panels

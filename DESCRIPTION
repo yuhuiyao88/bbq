@@ -1,6 +1,6 @@
 Package: bbq
 Type: Package
-Title: Bayesian Bi-Aspect Quantile Change-Point Detection
+Title: Detecting Changes in Time Series with Bayesian Quantile Regression
 Version: 0.1.10
 Authors@R: c(
     person(
@@ -9,15 +9,12 @@ Authors@R: c(
       role = c("aut", "cre")
     )
   )
-Description: Retrospective (Phase I) change-point detection for individual
-    autocorrelated observations without distributional assumptions. Three
-    quantile levels are modeled jointly by Bayesian multiple quantile regression
-    with a score likelihood, non-crossing and interquantile penalties, and
-    sparsity-inducing priors on block shift coefficients, fitted by maximum a
-    posteriori estimation with Laplace draws or adaptive 'Stan' sampling
-    when posterior curvature remains indefinite. Decorrelated
-    union-intersection statistics identify shifted blocks on the quantile basis
-    and on the location (median) and scale (interquartile range) basis.
+Description: Detects changes in the location and spread of a time series.
+    The model estimates three quantiles together and can account for
+    first-order autocorrelation. It uses block shifts to identify where
+    changes occur and estimates the change time within each flagged block.
+    Functions support cross-validation, posterior draws and plots of
+    fitted quantiles, the median and the interquartile range.
 License: GPL-3
 Encoding: UTF-8
 Depends: R (>= 3.5.0)

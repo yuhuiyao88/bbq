@@ -28,7 +28,7 @@ score_loss(
 n x m matrix of lags \eqn{\xi_{q,t-1} = y_{t-1} - \eta_{q,t-1}} (previous day of the
 full series, 0 for the first day) and \code{phi} the fitted \eqn{\phi_q}. The score
 is then evaluated at \eqn{\varepsilon_{q,t} = y_t - \eta_{q,t} - \phi_q \xi_{q,t-1}}
-and Eq. (6) gains its autoregressor term (Eqs. 7-11). \code{NULL}: i.i.d. errors.}
+and includes the autoregressive term. Use \code{NULL} for independent errors.}
 
 \item{Q_identity}{Use the identity matrix for \eqn{Q}, as in \code{getModel}.}
 }
@@ -37,7 +37,7 @@ Scalar loss (negative held-out score log-likelihood), or NA if the
   whitening factorization fails.
 }
 \description{
-Held-out version of the unrestricted score likelihood (manuscript Eq. (6)):
+Evaluate the unrestricted score likelihood on held-out data using
 the quadratic form \eqn{vec(S)' (Q \otimes G)^{-1} vec(S) / (2 n)}, where S stacks the
 EXACT (unsmoothed) quantile scores psi_qt = tau_q - 1\{y_t < qhat_qt\} along
 the design directions, Q[a,b] = min(tau_a, tau_b) - tau_a tau_b is the

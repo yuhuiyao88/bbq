@@ -56,11 +56,9 @@ whichever \code{signal_position} was passed to \code{detectChangepoints_gamma()}
 the panels are already named by their facet strips and each has its own
 free scale.}
 
-\item{show_onset, show_located}{Logical display toggles (both default
-\code{FALSE}: the profile is drawn as bands only, as in the JSM 2026 talk):
-draw the block-onset rules and the localized change-point rules recorded in
-\code{detection}. They only hide layers; the decisions themselves are
-made (and recorded) by \code{detectChangepoints_gamma()}.}
+\item{show_onset, show_located}{Show the start of each flagged block or its
+estimated change time. Both default to \code{FALSE}, which displays
+the bands alone. These options affect the plot only.}
 
 \item{basis}{Which detection family supplies the change-point marks (default
 \code{NULL}: the family recorded in \code{detection}, quantile first).}

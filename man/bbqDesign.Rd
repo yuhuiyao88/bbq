@@ -19,9 +19,9 @@ bbqDesign(n, l, w, pattern = c("sustained", "isolated"))
 The \code{n x r} design matrix \code{H}.
 }
 \description{
-The block design of manuscript Section 2.1: \eqn{r = \lceil (T - w)/l \rceil}
-columns after a warm-up of \code{w} observations. Calls
-\code{\link{getSustainedShift}} or \code{\link{getIsolatedShift}}.
+After the first \code{w} observations, each block has a column in the
+design matrix. The matrix has \eqn{r = \lceil (T - w)/l \rceil} columns.
+See \code{\link{getSustainedShift}} and \code{\link{getIsolatedShift}}.
 }
 \examples{
 H <- bbqDesign(365, l = 30, w = 30)

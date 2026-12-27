@@ -49,10 +49,10 @@ its own data only and no held-out response enters a training fit.
 \code{"previous_day"}: the previous day of the full series (a held-out day), in both
 the training fit (\code{getModel(ar1_prev = )}) and the validation score.}
 
-\item{cv_Q_identity}{Logical or \code{NULL} (default). The \eqn{Q} used to score the
-held-out NUSL (Eq. 18): \code{NULL} uses the fit's \code{Q_identity}; \code{FALSE}
-scores with the quantile kernel of Eq. (9) and \code{TRUE} with the identity, whatever
-\eqn{Q} the fold fits used. Only affects the validation score, not the fits.}
+\item{cv_Q_identity}{Kernel for the validation score. With \code{NULL}
+(default), use the same kernel as the fitted model. Use \code{FALSE}
+for the quantile kernel or \code{TRUE} for the identity matrix.
+This setting affects scoring only.}
 }
 \value{
 data.frame with grid and CV losses (\code{train_loss}, \code{val_loss},

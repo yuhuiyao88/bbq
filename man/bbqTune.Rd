@@ -79,18 +79,19 @@ bbqTune(
 
 \item{w}{Warm-up period.}
 
-\item{prior}{Prior on the shift coefficients (Section 2.3, Appendix B).}
+\item{prior}{Prior on the block shift coefficients.}
 
 \item{pattern}{\code{"sustained"} or \code{"isolated"} (see \code{\link{bbqDesign}}).}
 
-\item{lambda_iq}{Grid of interquantile weights \eqn{\lambda_{iq}} of Eq. (15).
+\item{lambda_iq}{Grid of interquantile weights \eqn{\lambda_{iq}}.
 Passed to \code{getModel} as \code{lambda_iq2 = lambda_iq^2}, since
 \code{getModel} applies the square root of \code{lambda_iq2}.}
 
-\item{shrinkage}{Grid of the prior-specific shrinkage hyperparameter; the
-Section 4 grid for \code{prior} when \code{NULL}.}
+\item{shrinkage}{Candidate shrinkage values. Use \code{NULL} for the default
+grid for the chosen prior. The values set the spike standard deviation
+for spike-and-slab priors and the gamma rate for LASSO priors.}
 
-\item{lambda_nc}{Non-crossing weight \eqn{\lambda_{nc}} of Eq. (14).}
+\item{lambda_nc}{Weight \eqn{\lambda_{nc}} for the non-crossing penalty.}
 
 \item{seed}{Random seed.}
 
@@ -105,19 +106,18 @@ an argument here except those set from this function's own arguments:
 (\code{prior}); and the tuning-fit settings that \code{\link{cv_copss_grid}} fixes
 (\code{fit_method = "map"}, \code{map_hessian}, \code{laplace_n_samples}).}
 
-\item{lambda_lasso2_a, lambda_lasso2_b}{Shape \eqn{a_\lambda} and rate \eqn{b_\lambda}
-of the Gamma hyperprior on \eqn{\lambda^2} for the LASSO-type priors (Appendix B).
-Defaults 1 and 0.05.}
+\item{lambda_lasso2_a, lambda_lasso2_b}{Shape and rate of the gamma prior on \eqn{\lambda^2}
+for LASSO priors. The defaults are 1 and 0.05.}
 
-\item{spike_sd, slab_sd}{Standard deviations \eqn{\sigma_{spike}} and \eqn{\sigma_{slab}}
-of the spike and slab components (spike-and-slab and spike-and-slab LASSO priors,
-Eq. 16). Defaults 0.1 and 2.}
+\item{spike_sd, slab_sd}{Standard deviations of the spike and slab components.
+The defaults are 0.1 for the spike and 2 for the slab.}
 
 \item{slab_pi_a, slab_pi_b}{Shape parameters \eqn{a_\pi, b_\pi} of the Beta prior on
 the mixing weight \eqn{\pi_{slab}}. Defaults 1 and 1.}
 
-\item{ar1}{\code{FALSE} (default): i.i.d. errors. \code{TRUE}: the AR(1) error of Eq. (1),
-one coefficient \eqn{\phi_q} per quantile level (see \code{\link{getModel}}).}
+\item{ar1}{Use independent errors by default. Set \code{TRUE} to fit
+an AR(1) error model with one coefficient \eqn{\phi_q} per quantile
+(see \code{\link{getModel}}).}
 
 \item{lambda_phi2_a, lambda_phi2_b}{Shape \eqn{a_{\lambda_\varphi}} and rate
 \eqn{b_{\lambda_\varphi}} of the Gamma hyperprior on \eqn{\lambda_{\varphi,q}^2}
@@ -126,8 +126,8 @@ The prior-specific hyperparameter tuned by \code{shrinkage} (\code{spike_sd} for
 the spike-type priors, \code{lambda_lasso2_b} for the LASSO-type priors) takes its
 values from the grid; the others are held at the values given here.}
 
-\item{Q_identity}{\code{FALSE} (default): the quantile kernel \eqn{Q} of Eq. (9).
-\code{TRUE}: \eqn{Q} is the identity matrix.}
+\item{Q_identity}{Use the quantile kernel \eqn{Q} by default. Set
+\code{TRUE} to use the identity matrix.}
 
 \item{prior_phi}{Prior on \eqn{\varphi_q} when \code{ar1 = TRUE}: \code{"adaptive_lasso"}
 (default; Leng, Tran and Nott 2014, one rate per quantile level) or \code{"uniform"}
@@ -147,12 +147,10 @@ The \code{cv_copss_grid} data frame sorted by validation loss (row 1
   \code{fixed_arguments}.
 }
 \description{
-Order-preserved two-fold (odd/even) cross-validation of manuscript Section 2.5,
-ranked by the negative unrestricted score likelihood of Eq. (18). The grid
-crosses the interquantile weight \eqn{\lambda_{iq}} with the prior-specific
-shrinkage hyperparameter (Section 4): the spike standard deviation for
-\code{"spike_slab"} and \code{"spike_slab_lasso"}, the hyperprior rate
-\eqn{b_\lambda} (with \eqn{a_\lambda = 1}) for the LASSO-type priors. The
-non-crossing weight is fixed. Calls \code{\link{cv_copss_grid}} with
-\code{loss = "score"} at \eqn{\tau = (0.25, 0.50, 0.75)}.
+Split the series into odd and even observations, preserving time order
+within each fold. Rank settings by the negative score log-likelihood on
+held-out observations. Each setting pairs an interquantile weight with a
+shrinkage value for the chosen prior. The non-crossing weight stays fixed.
+Calls \code{\link{cv_copss_grid}} with \code{loss = "score"} at
+\eqn{\tau = (0.25, 0.50, 0.75)}.
 }

@@ -242,7 +242,19 @@ MAP step. The Hessian enables the standard Laplace approximation for posterior
 sampling (see \code{\link{getLaplaceSamples}}). When \code{FALSE}, the Hessian
 is not computed and no posterior draws are generated (\code{laplace_samples} is
 \code{NULL}); only the MAP point estimate is returned, as in the tuning fits of
-\code{cv_copss_grid}. There is no heuristic substitute for the Hessian-based draws.}
+\code{cv_copss_grid}. For MAP Laplace draws, the negative Hessian must be
+positive definite. If the default centered difference is unavailable or fails
+this check, Richardson extrapolation is tried at the same MAP.
+If neither estimate supports Laplace draws and the final estimated curvature
+has both signs, adaptive NUTS starts from the existing MAP. Other curvature
+failures stop the fit. The returned \code{map$hessian_method} records
+\code{"optimHess"}, \code{"Richardson"} or \code{"indefinite"}.
+In the last case \code{fit_method} is \code{"map_mcmc"}, \code{fit}
+contains the Stan draws, and \code{hessian} and \code{laplace_samples} are
+\code{NULL}. The fallback uses \code{chains}, \code{iter}, \code{warmup}
+and \code{control}. Inspect \code{map$nuts} for the retained count,
+divergences, depth hits and multi-chain diagnostics. One chain cannot
+assess between-chain convergence.}
 
 \item{map_init}{Initialization for MAP optimization. \code{"pilot"} (default)
 fits a marginal LASSO quantile regression at each quantile level on
@@ -291,7 +303,7 @@ stopping tolerance.}
 \itemize{
   \item "mcmc": Estimators are posterior median from MCMC; posterior draws from MCMC.
   \item "map_mcmc": Estimators are MAP; posterior draws from MCMC (MAP used as init).
-  \item "map": Estimators are MAP; posterior draws from Laplacian approximation.
+  \item "map": MAP estimates with Laplace draws or the NUTS fallback described under \code{map_hessian}.
 }}
 
 \item{laplace_n_samples}{Number of samples for Laplacian approximation (when fit_method = "map").}
@@ -434,12 +446,12 @@ from the previous fitted row. Ignored when \code{ar1 = FALSE}.}
 \value{
 A list with components:
   \itemize{
-    \item fit: stanfit object (NULL if fit_method = "map")
+    \item fit: stanfit object when MCMC was run, otherwise NULL
     \item map: MAP estimates (contains $par with parameter values)
     \item y, H, X: Input data and design matrices
     \item hessian: Hessian at MAP (if computed)
     \item fit_method: The estimation method used
-    \item laplace_samples: Pre-generated Laplacian samples (if fit_method = "map")
+    \item laplace_samples: Laplace draws when available, otherwise NULL
     \item stan_data: The data list passed to Stan. Its \code{lambda_iq2} entry is
       the value the returned fit was actually computed at.
     \item iq_em: Diagnostics for the \eqn{\lambda_{iq}^2} EM: \code{adaptive},

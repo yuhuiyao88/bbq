@@ -189,24 +189,22 @@ bbqTune <- function(y, l, w, prior = c("spike_slab", "spike_slab_lasso", "lasso"
 #'
 #' MAP estimation of the penalized log-posterior of manuscript Eq. (17) at
 #' \eqn{\tau = (0.25, 0.50, 0.75)}, initialized at the \code{rq.fit.lasso} pilot,
-#' with posterior draws from the Hessian-based Laplace approximation. Calls
-#' \code{\link{getModel}} with \code{fit_method = "map"} and
-#' \code{map_hessian = TRUE}; \code{getModel} stops when the Hessian-based
-#' Laplace approximation is unavailable. With the same \code{seed}, repeated
-#' calls return identical fits and draws.
+#' with Laplace draws when the negative Hessian is positive definite.
+#' For indefinite curvature after the Richardson retry, the default fit
+#' uses adaptive NUTS for posterior draws and retains the MAP point estimates.
+#' See \code{\link{getModel}} for the returned draw source and diagnostics.
 #'
 #' @inheritParams bbqTune
 #' @param verbose Passed to \code{\link{getModel}}.
-#' @param ar1_lag Passed to \code{\link{cv_copss_grid}}: how the AR(1) lag is formed in
-#'   the cross-validation folds (\code{"previous_fold_row"}, the default, or
-#'   \code{"previous_day"}).
 #' @param ar1_prev Passed to \code{\link{getModel}} (default \code{NULL}: the fitted
 #'   series is consecutive days).
 #' @param fit_method,map_hessian,chains,iter,warmup,control Passed to
 #'   \code{\link{getModel}}. The defaults (\code{fit_method = "map"},
-#'   \code{map_hessian = TRUE}) give the MAP estimate with Hessian-based Laplace draws
-#'   of the manuscript; \code{chains}, \code{iter}, \code{warmup}, \code{control} apply
-#'   only to \code{fit_method = "mcmc"} or \code{"map_mcmc"}.
+#'   \code{map_hessian = TRUE}) normally give Laplace draws.
+#'   If curvature remains indefinite after Richardson extrapolation,
+#'   NUTS starts at the fitted MAP using the existing \code{chains}, \code{iter},
+#'   \code{warmup} and \code{control}. The retained count is
+#'   \code{chains * (iter - warmup)}. Check \code{map$nuts} for diagnostics.
 #' @param lambda_iq Interquantile weight \eqn{\lambda_{iq}} (scalar).
 #' @param shrinkage Optional (default \code{NULL}). The prior-specific hyperparameter
 #'   tuned by \code{\link{bbqTune}}, given as one scalar: it sets \code{spike_sd} for

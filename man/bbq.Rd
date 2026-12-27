@@ -164,9 +164,11 @@ values from the grid; the others are held at the values given here.}
 
 \item{fit_method, map_hessian, chains, iter, warmup, control}{Passed to
 \code{\link{getModel}}. The defaults (\code{fit_method = "map"},
-\code{map_hessian = TRUE}) give the MAP estimate with Hessian-based Laplace draws
-of the manuscript; \code{chains}, \code{iter}, \code{warmup}, \code{control} apply
-only to \code{fit_method = "mcmc"} or \code{"map_mcmc"}.}
+\code{map_hessian = TRUE}) normally give Laplace draws.
+If curvature remains indefinite after Richardson extrapolation,
+NUTS starts at the fitted MAP using the existing \code{chains}, \code{iter},
+\code{warmup} and \code{control}. The retained count is
+\code{chains * (iter - warmup)}. Check \code{map$nuts} for diagnostics.}
 
 \item{ar1_prev}{Passed to \code{\link{getModel}} (default \code{NULL}: the fitted
 series is consecutive days).}

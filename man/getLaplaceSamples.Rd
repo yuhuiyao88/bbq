@@ -21,9 +21,9 @@ List with parameter samples in the same structure as rstan::extract()
 \description{
 Draws from the Laplace approximation: a multivariate normal centered at the MAP
 estimate with covariance equal to the inverse of the negative Hessian, on the
-unconstrained parameter scale. A small ridge (1e-6) is added for numerical
-stability, and eigenvalues are clamped at 1e-8 to ensure positive definiteness.
-A Hessian is required: the function stops when it is \code{NULL} or cannot be
-inverted (fit with \code{getModel(map_hessian = TRUE)}, the default). There is no
-heuristic substitute.
+unconstrained parameter scale. The supplied Hessian must be finite and symmetric
+with a positive definite negative Hessian. The function stops if this check
+fails. The automatic Richardson retry takes place inside \code{\link{getModel}}
+while the model and data are available. Changing the draw seed cannot repair
+an invalid Hessian.
 }

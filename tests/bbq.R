@@ -52,7 +52,19 @@ qss <- getQSS(eta)
 ok("QSS location is the fitted median", isTRUE(all.equal(qss[, 1, ], eta[, 2, ])))
 ok("QSS scale is the fitted IQR", isTRUE(all.equal(qss[, 2, ], eta[, 3, ] - eta[, 1, ])))
 
-# Hessian-based Laplace draws only: no heuristic substitute.
+
+# For explicit map_mcmc fits Stan returns named arrays, whereas a MAP
+# fallback preserves the original flat coefficients. Date the same blocks.
+ar <- fit
+ar$stan_data <- list(ar1 = 1L)
+ar$map$par$phi <- c(.1, .2, .3)
+from_list <- bbqDetect(ar, l, w)$detected_blocks$signal_obs
+ar$map$par <- getFromNamespace(".bbq_par_as_vector", "bbq")(ar$map$par)
+from_flat <- bbqDetect(ar, l, w)$detected_blocks$signal_obs
+ok("AR score dates agree for flat and grouped MAP coefficients",
+   identical(from_list, from_flat) && all(is.finite(from_flat)))
+
+# getLaplaceSamples itself remains strictly Gaussian.
 ok("getLaplaceSamples requires a Hessian",
    inherits(tryCatch(getLaplaceSamples(list(par = c(a = 1)), NULL), error = identity), "error"))
 ok("no noise-scale argument remains",

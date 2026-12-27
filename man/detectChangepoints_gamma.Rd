@@ -36,11 +36,11 @@ detectChangepoints_gamma(
 - "max_deviation": Observation with maximum deviation from the predictive median (fitted eta at tau = 0.5)
 - "score" (default): manuscript Sec. 3.4, Eq. (25). For each candidate cp in the block
   (both segments non-empty), the split conditional quantile is the pre-block (t < cp) or
-  block (t >= cp) fitted level plus phi_hat_q * xi_hat_{q,t-1} (xi_hat = y - eta_hat from the
-  MAP fit; phi_hat = 0 when ar1 = FALSE), the score is tau_q - 1{y_t < Q_hat(t)}, and the
+  block (t >= cp) fitted level plus phi_hat_q * xi_hat[q,t-1] (xi_hat = y - eta_hat from the
+  MAP fit; phi_hat = 0 when ar1 = FALSE), the score is tau_q - I(y_t < Q_hat(t)), and the
   criterion is Eq. (11) on the block with v_t replaced by the two segment indicators:
   0.5 * (t(S1) %*% solve(Q) %*% S1 / T1 + t(S2) %*% solve(Q) %*% S2 / T2), plus, with
-  ar1 = TRUE, the autoregressor term S_xi' (Q o G_xi)^{-1} S_xi / (2 l) with xi_hat centred
+  ar1 = TRUE, the autoregressor term S_xi' (Q o G_xi)^(-1) S_xi / (2 l) with xi_hat centred
   within its segment. Q is the kernel of Eq. (9) (the identity when the fit used
   Q_identity = TRUE). Computed on the modelling scale (log scale when log_flag = 1).
   A minimiser at the last observation of the block is reported at the block onset,

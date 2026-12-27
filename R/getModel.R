@@ -176,6 +176,108 @@
   out
 }
 
+# RStan's optimHess call is normally inside optimizing(), so an error there
+# loses the completed MAP. Do this step separately, at the same point.
+.bbq_hessian_at_map <- function(model, data, par, seed) {
+  # Zero chains initializes the compiled RStan gradient interface only.
+  sf <- suppressMessages(rstan::sampling(model, data = data, seed = seed,
+                                         chains = 0L, cores = 1L))
+  k <- rstan::get_num_upars(sf)
+  pv <- .bbq_par_as_vector(par)
+  shape <- rstan::constrain_pars(sf, numeric(k))
+  par <- utils::relist(unname(pv), shape)
+  # Length-one Stan vectors must retain a dimension for unconstrain_pars.
+  x <- rstan::unconstrain_pars(sf, lapply(par, as.array))
+  fn <- function(u) rstan::log_prob(sf, u, adjust_transform = FALSE)
+  gr <- function(u) as.numeric(rstan::grad_log_prob(sf, u, adjust_transform = FALSE))
+  at_step <- function(h) {
+    stats::optimHess(x, fn, gr, control = list(fnscale = -1, ndeps = rep(h, k)))
+  }
+  result <- .bbq_select_hessian(at_step, k)
+  if (identical(result$method, "indefinite")) {
+    result$init <- lapply(par, as.array)
+    result$k <- k
+    return(result)
+  }
+  nm <- chartr("[,", "..", sub("]$", "", names(pv)[seq_len(k)]))
+  dimnames(result$hessian) <- list(nm, nm)
+  result
+}
+
+.bbq_select_hessian <- function(at_step, k) {
+  evaluate <- function(h) {
+    H <- tryCatch(at_step(h), error = function(e) NULL)
+    if (is.matrix(H) && is.numeric(H) && all(dim(H) == k) && all(is.finite(H)))
+      H
+  }
+  usable <- function(H) !is.null(H) &&
+    tryCatch({ .bbq_precision_chol(H); TRUE }, error = function(e) FALSE)
+  h <- 1e-3  # R's default optimHess step on the unconstrained scale
+  H <- evaluate(h)
+  if (usable(H)) return(list(hessian = H, method = "optimHess"))
+
+  # Richardson extrapolation of centered gradient differences. Reuse the
+  # default matrix if finite. If missing, use the next two smaller steps.
+  coarse <- H
+  if (is.null(coarse)) {
+    h <- h / 2
+    coarse <- evaluate(h)
+  }
+  fine <- evaluate(h / 2)
+  last <- H
+  if (!is.null(coarse) && !is.null(fine)) {
+    R <- (4 * fine - coarse) / 3
+    if (usable(R)) return(list(hessian = R, method = "Richardson"))
+    last <- R
+  }
+  # Only verified mixed signs warrant the automatic sampler. A missing,
+  # asymmetric or merely singular estimate is a different failure.
+  if (!is.null(last) && all(is.finite(last)) &&
+      isSymmetric(last, check.attributes = FALSE)) {
+    ev <- eigen(-last, symmetric = TRUE, only.values = TRUE)$values
+    if (min(ev) < 0 && max(ev) > 0)
+      return(list(hessian = NULL, method = "indefinite"))
+  }
+  stop("Laplace approximation failed: neither optimHess nor Richardson gave a ",
+       "finite, positive definite negative Hessian at the MAP. No draws generated.",
+       call. = FALSE)
+}
+
+# Check that RStan really returned the requested chains. Retain the sampler
+# warnings and distinguish a single chain from a multi-chain assessment.
+.bbq_nuts_diagnostics <- function(fit, chains, iter, warmup, control, k) {
+  sp <- rstan::get_sampler_params(fit, inc_warmup = FALSE)
+  n <- iter - warmup
+  if (!length(sp) || length(sp) != chains || n < 2L ||
+      any(vapply(sp, nrow, integer(1)) != n))
+    stop("NUTS fallback did not return the requested posterior draws.", call. = FALSE)
+  depth <- control$max_treedepth
+  if (is.null(depth)) depth <- 10L
+  sampler <- do.call(rbind, sp)
+  x <- rstan::extract(fit, permuted = FALSE, inc_warmup = FALSE)
+  x <- x[, , seq_len(k), drop = FALSE]
+  if (!all(is.finite(x)))
+    stop("NUTS fallback returned non-finite parameters.", call. = FALSE)
+  rh <- bulk <- tail <- NA_real_
+  if (chains > 1L && n >= 8L) {
+    rh <- max(apply(x, 3L, rstan::Rhat))
+    bulk <- min(apply(x, 3L, rstan::ess_bulk))
+    tail <- min(apply(x, 3L, rstan::ess_tail))
+  }
+  list(chains = chains, retained = nrow(sampler),
+       divergences = sum(sampler[, "divergent__"]),
+       depth_hits = sum(sampler[, "treedepth__"] >= depth),
+       max_rhat = rh, min_bulk_ess = bulk, min_tail_ess = tail)
+}
+
+# The full precision must be positive definite, including the nuisance block.
+.bbq_precision_chol <- function(H) {
+  if (!is.matrix(H) || !is.numeric(H) || !nrow(H) || any(!is.finite(H)) ||
+      !isSymmetric(H, check.attributes = FALSE))
+    stop("A finite symmetric Hessian is required.", call. = FALSE)
+  chol(-H)
+}
+
 .bbq_lp17 <- function(par, sd) {
   par <- .bbq_par_as_vector(par)
   if (!is.numeric(par) || is.null(names(par))) return(NULL)
@@ -590,7 +692,19 @@
 #'   sampling (see \code{\link{getLaplaceSamples}}). When \code{FALSE}, the Hessian
 #'   is not computed and no posterior draws are generated (\code{laplace_samples} is
 #'   \code{NULL}); only the MAP point estimate is returned, as in the tuning fits of
-#'   \code{cv_copss_grid}. There is no heuristic substitute for the Hessian-based draws.
+#'   \code{cv_copss_grid}. For MAP Laplace draws, the negative Hessian must be
+#'   positive definite. If the default centered difference is unavailable or fails
+#'   this check, Richardson extrapolation is tried at the same MAP.
+#'   If neither estimate supports Laplace draws and the final estimated curvature
+#'   has both signs, adaptive NUTS starts from the existing MAP. Other curvature
+#'   failures stop the fit. The returned \code{map$hessian_method} records
+#'   \code{"optimHess"}, \code{"Richardson"} or \code{"indefinite"}.
+#'   In the last case \code{fit_method} is \code{"map_mcmc"}, \code{fit}
+#'   contains the Stan draws, and \code{hessian} and \code{laplace_samples} are
+#'   \code{NULL}. The fallback uses \code{chains}, \code{iter}, \code{warmup}
+#'   and \code{control}. Inspect \code{map$nuts} for the retained count,
+#'   divergences, depth hits and multi-chain diagnostics. One chain cannot
+#'   assess between-chain convergence.
 #' @param map_tol_obj,map_tol_grad,map_tol_rel_grad,map_tol_rel_obj,map_tol_param
 #'   MAP optimizer (L-BFGS) tolerances. Defaults are deliberately tight
 #'   (\code{map_tol_rel_grad = 1e2}, \code{map_tol_rel_obj = 1e2}, with
@@ -634,7 +748,7 @@
 #'   \itemize{
 #'     \item "mcmc": Estimators are posterior median from MCMC; posterior draws from MCMC.
 #'     \item "map_mcmc": Estimators are MAP; posterior draws from MCMC (MAP used as init).
-#'     \item "map": Estimators are MAP; posterior draws from Laplacian approximation.
+#'     \item "map": MAP estimates with Laplace draws or the NUTS fallback described under \code{map_hessian}.
 #'   }
 #' @param laplace_n_samples Number of samples for Laplacian approximation (when fit_method = "map").
 #' @param ar1 Logical. \code{FALSE} (default): i.i.d. errors. \code{TRUE}: the error follows
@@ -720,12 +834,12 @@
 #'
 #' @return A list with components:
 #'   \itemize{
-#'     \item fit: stanfit object (NULL if fit_method = "map")
+#'     \item fit: stanfit object when MCMC was run, otherwise NULL
 #'     \item map: MAP estimates (contains $par with parameter values)
 #'     \item y, H, X: Input data and design matrices
 #'     \item hessian: Hessian at MAP (if computed)
 #'     \item fit_method: The estimation method used
-#'     \item laplace_samples: Pre-generated Laplacian samples (if fit_method = "map")
+#'     \item laplace_samples: Laplace draws when available, otherwise NULL
 #'     \item stan_data: The data list passed to Stan. Its \code{lambda_iq2} entry is
 #'       the value the returned fit was actually computed at.
 #'     \item iq_em: Diagnostics for the \eqn{\lambda_{iq}^2} EM: \code{adaptive},
@@ -759,7 +873,6 @@
 #'
 #' @importFrom rstan stan_model sampling stan
 #' @importFrom stats lm resid sd rnorm quantile mad median coef cov pchisq qchisq p.adjust
-#' @importFrom MASS ginv
 #' @export
 
 getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
@@ -1936,60 +2049,19 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     if (!is.null(hessian) && k > 0 && length(eta_param_idx) > 0) {
       laplace_result <- tryCatch({
 
-        # Build unconstrained mean vector. beta0/betaX/gamma are unbounded;
-        # lower-bounded scale params are log-transformed below for correct inversion.
-        theta_unc_full <- as.numeric(par_map[1:k])
+        # Only unconstrained beta0, betaX, gamma and varphi enter these draws.
+        theta_unc_full <- as.numeric(par_map[seq_len(k)])
 
-        # lambda_lasso2, lambda_beta2, local rates, omega_* (<lower=0>): log
-        # (0.6.8: no sigma2_* latents remain; the LASSO-type priors are marginal)
-        for (pat in c("^lambda_phi2\\[", "^lambda_lasso2\\[", "^lambda_beta2\\[", "^lambda2_beta_local\\[", "^lambda2_gamma_local\\[", "^omega_group", "^omega_beta_group")) {
-          idx_tmp <- grep(pat, raw_par_names)
-          if (length(idx_tmp) > 0) theta_unc_full[idx_tmp] <- log(pmax(par_map[idx_tmp], 1e-10))
-        }
-        # pi_slab_beta (<lower=0, upper=1>): logit
-        pi_beta_idx <- grep("^pi_slab_beta\\[", raw_par_names)
-        if (length(pi_beta_idx) > 0) {
-          pv <- pmin(pmax(par_map[pi_beta_idx], 1e-10), 1 - 1e-10)
-          theta_unc_full[pi_beta_idx] <- log(pv / (1 - pv))
-        }
-        # pi_slab (<lower=0, upper=1>): logit
-        pi_idx <- grep("^pi_slab\\[", raw_par_names)
-        if (length(pi_idx) > 0) {
-          pv <- pmin(pmax(par_map[pi_idx], 1e-10), 1 - 1e-10)
-          theta_unc_full[pi_idx] <- log(pv / (1 - pv))
-        }
-        # u (<lower=1e-12, upper=1>): logit (approx)
-        u_idx <- grep("^u\\[", raw_par_names)
-        if (length(u_idx) > 0) {
-          uv <- pmin(pmax(par_map[u_idx], 1e-10), 1 - 1e-10)
-          theta_unc_full[u_idx] <- log(uv / (1 - uv))
-        }
-
-        # Invert full Hessian to get posterior covariance on unconstrained scale.
-        # Moore-Penrose pseudo-inverse is robust to the zero-curvature directions
-        # of unused-prior scale latents (their flat Hessian rows otherwise make
-        # solve() report a computationally singular system). eta is decoupled from
-        # those latents, so its submatrix below is the exact marginal covariance.
-        H_neg <- -(hessian + t(hessian)) / 2  # ensure symmetry
-        H_neg_reg <- H_neg + diag(1e-6, k)
-        Sigma_full <- MASS::ginv(H_neg_reg)
-
-        # Extract marginal covariance for the eta-related parameters
-        Sigma_sub <- Sigma_full[eta_param_idx, eta_param_idx]
-
-        # Ensure positive definiteness
-        eig <- eigen(Sigma_sub, symmetric = TRUE)
-        eig$values <- pmax(eig$values, 1e-8)
-        n_eta <- length(eig$values)
-        L <- t(eig$vectors %*% diag(sqrt(eig$values), nrow = n_eta, ncol = n_eta))
-        # the covariance the draws are actually generated from (floored), kept for the
-        # closed-form E-step (.bbq_iq_Sbar_closed)
-        Sigma_pd <- eig$vectors %*% diag(eig$values, nrow = n_eta, ncol = n_eta) %*% t(eig$vectors)
-
-        # Sample from MVN on unconstrained scale
-        theta_unc_sub <- theta_unc_full[eta_param_idx]
-        z_mat <- matrix(rnorm(n_samples * length(eta_param_idx)), n_samples, length(eta_param_idx))
-        samples_unc <- sweep(z_mat %*% L, 2, theta_unc_sub, "+")
+        # Invert the full precision before marginalizing the nuisance parameters.
+        # A single factor preserves the joint distribution of eta and varphi.
+        Sigma_full <- chol2inv(.bbq_precision_chol(hessian))
+        vp_idx <- grep("^varphi\\[", raw_par_names)
+        joint <- c(eta_param_idx, vp_idx)
+        L <- chol(Sigma_full[joint, joint, drop = FALSE])
+        z_mat <- matrix(rnorm(n_samples * length(joint)), n_samples, length(joint))
+        draws <- sweep(z_mat %*% L, 2, theta_unc_full[joint], "+")
+        if (any(!is.finite(draws))) stop("Non-finite Laplace draws.")
+        samples_unc <- draws[, seq_along(eta_param_idx), drop = FALSE]
 
         # --- Map columns back to parameter blocks (order of eta_param_idx) ---
         beta0_cols  <- seq_along(beta0_idx)
@@ -2024,28 +2096,14 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
                            max(gamma_parsed$row), max(gamma_parsed$col), n_samples)
         } else NULL
 
-        # AR(1) coefficients: Laplace draws of (varphi_1, ..., varphi_m) JOINTLY with the
-        # eta draws above, as the conditional Gaussian of varphi given each eta draw under
-        # the same Laplace covariance (the eta draws themselves are unchanged), mapped to
-        # phi_q = 2 / (1 + exp(-varphi_q)) - 1 (Jones 1980). n_samples x m matrix.
-        vp_idx <- grep("^varphi\\[", raw_par_names)
-        phi_draws <- if (length(vp_idx) >= 1L) {
-          S_ve <- as.matrix(Sigma_full[vp_idx, eta_param_idx, drop = FALSE])
-          S_vv <- as.matrix(Sigma_full[vp_idx, vp_idx, drop = FALSE])
-          Bc   <- S_ve %*% MASS::ginv(Sigma_pd)
-          dev  <- sweep(samples_unc, 2, theta_unc_sub, "-")
-          mu_c <- sweep(dev %*% t(Bc), 2, theta_unc_full[vp_idx], "+")
-          S_c  <- S_vv - Bc %*% t(S_ve)
-          S_c  <- (S_c + t(S_c)) / 2
-          ev <- eigen(S_c, symmetric = TRUE)
-          L_c <- ev$vectors %*% diag(sqrt(pmax(ev$values, 0)), length(vp_idx))
-          z_vp <- matrix(rnorm(n_samples * length(vp_idx)), n_samples)
-          vp <- mu_c + z_vp %*% t(L_c)
+        phi_draws <- if (length(vp_idx)) {
+          vp <- draws[, length(eta_param_idx) + seq_along(vp_idx), drop = FALSE]
           2 / (1 + exp(-vp)) - 1
         } else NULL
 
         list(beta = beta_arr, gamma = gamma_arr,
-             eta_mean = theta_unc_full[eta_param_idx], eta_cov = Sigma_pd,
+             eta_mean = theta_unc_full[eta_param_idx],
+             eta_cov = Sigma_full[eta_param_idx, eta_param_idx, drop = FALSE],
              eta_names = raw_par_names[eta_param_idx], phi = phi_draws)
 
       }, error = function(e) {
@@ -2150,7 +2208,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     opt_args <- list(
       object = sm,
       data = stan_data,
-      hessian = map_hessian,
+      hessian = FALSE,  # compute separately below, without rerunning the optimizer
       as_vector = TRUE,
       seed = seed,
       verbose = verbose
@@ -2170,11 +2228,29 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     map_fit$par_vec <- map_fit$par
     map_fit$coverage <- map_coverage_check(map_fit$par)
 
-    if (map_hessian && is.null(map_fit$hessian))
-      stop("map_hessian = TRUE but the optimizer returned no Hessian.", call. = FALSE)
-    hessian <- if (map_hessian) map_fit$hessian else NULL
+    if (map_hessian) {
+      if (!length(map_fit$par)) stop("No MAP estimate for the Laplace approximation.")
+      curvature <- .bbq_hessian_at_map(sm, stan_data, map_fit$par, seed)
+      hessian <- map_fit$hessian <- curvature$hessian
+      map_fit$hessian_method <- curvature$method
+      if (identical(curvature$method, "indefinite")) {
+        map_fit["hessian"] <- list(NULL)  # avoid partial matching to hessian_method
+        message("Indefinite curvature after the Richardson retry. ",
+                "Running NUTS from the existing MAP.")
+        fit <- rstan::sampling(
+          sm, data = stan_data, algorithm = "NUTS", cores = 1L,
+          chains = chains, iter = iter, warmup = warmup,
+          init = function() curvature$init, init_r = 0.01,
+          control = control, seed = seed, verbose = verbose,
+          refresh = if (verbose) max(1L, floor(iter / 10)) else 0L
+        )
+        map_fit$nuts <- .bbq_nuts_diagnostics(fit, chains, iter, warmup, control, curvature$k)
+        if (chains == 1L)
+          warning("One NUTS chain. Between-chain convergence is unverified.", call. = FALSE)
+      }
+    }
 
-    # Hessian-based Laplace draws; without the Hessian the fit is the MAP point only
+    # Only a validated Hessian can generate Laplace draws.
     laplace_samples <- if (!is.null(hessian)) generate_laplace_samples(
       par_map = map_fit$par,
       hessian = hessian,
@@ -2380,7 +2456,7 @@ getModel <- function(y, taus, H = NULL, X = NULL, offset = NULL, w = 0,
     map = map_fit,
     y = y, H = H, X = X, taus = taus,
     hessian = hessian,
-    fit_method = fit_method,
+    fit_method = if (fit_method == "map" && !is.null(fit)) "map_mcmc" else fit_method,
     map_init_used = if (fit_method == "map") map_init_used else NA_character_,
     laplace_samples = laplace_samples,
     stan_data = stan_data,

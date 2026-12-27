@@ -16,11 +16,11 @@
 #'
 #' Draws from the Laplace approximation: a multivariate normal centered at the MAP
 #' estimate with covariance equal to the inverse of the negative Hessian, on the
-#' unconstrained parameter scale. A small ridge (1e-6) is added for numerical
-#' stability, and eigenvalues are clamped at 1e-8 to ensure positive definiteness.
-#' A Hessian is required: the function stops when it is \code{NULL} or cannot be
-#' inverted (fit with \code{getModel(map_hessian = TRUE)}, the default). There is no
-#' heuristic substitute.
+#' unconstrained parameter scale. The supplied Hessian must be finite and symmetric
+#' with a positive definite negative Hessian. The function stops if this check
+#' fails. The automatic Richardson retry takes place inside \code{\link{getModel}}
+#' while the model and data are available. Changing the draw seed cannot repair
+#' an invalid Hessian.
 #'
 #' @param map_fit MAP optimization result from getModel (the $map element)
 #' @param hessian Hessian matrix at the MAP estimate (required).
@@ -87,19 +87,14 @@ getLaplaceSamples <- function(map_fit, hessian = NULL, n_samples = 1000, seed = 
     samples_unc <- tryCatch({
       theta_unc_full <- as.numeric(par_map[1:k])
 
-      H_neg <- -(hessian + t(hessian)) / 2
-      H_neg_reg <- H_neg + diag(1e-6, k)
-      # Moore-Penrose pseudo-inverse: robust to the flat (zero-curvature)
-      # directions of unused-prior scale latents, which make solve() report a
-      # singular system. eta is decoupled from them, so its submatrix is exact.
-      Sigma_full <- MASS::ginv(H_neg_reg)
+      Sigma_full <- chol2inv(.bbq_precision_chol(hessian))
       Sigma_unc <- Sigma_full[eta_param_idx, eta_param_idx, drop = FALSE]
-      eig <- eigen(Sigma_unc, symmetric = TRUE)
-      eig$values <- pmax(eig$values, 1e-8)
-      L <- t(eig$vectors %*% diag(sqrt(eig$values)))
+      L <- chol(Sigma_unc)
       theta_map_unc <- theta_unc_full[eta_param_idx]
       z_mat <- matrix(rnorm(n_samples * length(eta_param_idx)), n_samples, length(eta_param_idx))
-      sweep(z_mat %*% L, 2, theta_map_unc, "+")
+      draws <- sweep(z_mat %*% L, 2, theta_map_unc, "+")
+      if (any(!is.finite(draws))) stop("Non-finite Laplace draws.")
+      draws
     }, error = function(e) {
       stop("getLaplaceSamples: Hessian-based Laplace failed: ",
            conditionMessage(e), call. = FALSE)
@@ -607,11 +602,11 @@ getEta <- function(fit_result, H = NULL, X = NULL, offset = NULL, n_samples = 10
 #'   - "max_deviation": Observation with maximum deviation from the predictive median (fitted eta at tau = 0.5)
 #'   - "score" (default): manuscript Sec. 3.4, Eq. (25). For each candidate cp in the block
 #'     (both segments non-empty), the split conditional quantile is the pre-block (t < cp) or
-#'     block (t >= cp) fitted level plus phi_hat_q * xi_hat_{q,t-1} (xi_hat = y - eta_hat from the
-#'     MAP fit; phi_hat = 0 when ar1 = FALSE), the score is tau_q - 1{y_t < Q_hat(t)}, and the
+#'     block (t >= cp) fitted level plus phi_hat_q * xi_hat[q,t-1] (xi_hat = y - eta_hat from the
+#'     MAP fit; phi_hat = 0 when ar1 = FALSE), the score is tau_q - I(y_t < Q_hat(t)), and the
 #'     criterion is Eq. (11) on the block with v_t replaced by the two segment indicators:
 #'     0.5 * (t(S1) %*% solve(Q) %*% S1 / T1 + t(S2) %*% solve(Q) %*% S2 / T2), plus, with
-#'     ar1 = TRUE, the autoregressor term S_xi' (Q o G_xi)^{-1} S_xi / (2 l) with xi_hat centred
+#'     ar1 = TRUE, the autoregressor term S_xi' (Q o G_xi)^(-1) S_xi / (2 l) with xi_hat centred
 #'     within its segment. Q is the kernel of Eq. (9) (the identity when the fit used
 #'     Q_identity = TRUE). Computed on the modelling scale (log scale when log_flag = 1).
 #'     A minimiser at the last observation of the block is reported at the block onset,
@@ -1056,6 +1051,7 @@ detectChangepoints_gamma <- function(fit_result, taus, l, w,
       phi_hat <- rep(0, m_q)
       if (is_ar) {
         pv <- fit_result$map$par
+        if (is.list(pv) && !is.null(pv$phi)) pv <- .bbq_par_as_vector(pv)
         phi_hat <- if (!is.null(pv)) {
           vapply(seq_len(m_q), function(q) as.numeric(pv[[sprintf("phi[%d]", q)]]), numeric(1))
         } else if (!is.null(fit_result$laplace_samples$phi)) {

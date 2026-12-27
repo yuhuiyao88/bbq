@@ -14,6 +14,24 @@ then flag shifted blocks on the quantile (Q) basis and on the location (median)
 and scale (IQR) basis (QSS), each change is localized within its block, and the
 cells responsible are identified.
 
+## Posterior draws after MAP
+
+When the negative Hessian is positive definite, `bbqFit()` uses Laplace
+draws. It retries a failed Hessian check once with Richardson extrapolation.
+If the curvature is still indefinite, Stan NUTS starts at the same MAP and
+adapts its own metric. No second optimization is required. This fallback
+affects only uncertainty propagation. MAP-only fits with `map_hessian = FALSE`
+still skip all draws.
+
+The fallback sets `fit$fit_method` to `"map_mcmc"` and
+`fit$map$hessian_method` to `"indefinite"`. Use `bbqDetect(fit, ...)` and
+`getEta(fit)` as usual. Inspect `fit$map$nuts` and Stan's warnings before
+using a result. For direct access to the shift draws, use
+`rstan::extract(fit$fit, pars = "gamma")$gamma` on a fallback fit.
+`fit$laplace_samples` is empty in that case. The existing MCMC settings
+determine the draw count, with `chains * (iter - warmup)` retained.
+One chain cannot establish between-chain convergence.
+
 ## Installation
 
 ```r
